@@ -200,6 +200,11 @@ def main():
     p.add_argument("--notify", action="store_true", help="把還沒通知過的店家用 LINE 推播（排程用）")
     args = p.parse_args()
 
+    # 排程把輸出導到 log 檔時，Windows 預設用 cp950，印到「・」這類字元就當掉、LINE 也發不出去
+    # （2026-10-02～10-27 每天都因此失敗），一律改用 UTF-8 輸出
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
+
     today = date.today()
     try:
         check_codes(today, args.code_days, args.notify)
