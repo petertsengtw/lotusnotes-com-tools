@@ -4,6 +4,7 @@
     python apply_review.py                     # 審核 status=pending 的申請
     python apply_review.py --status merchant_signed  # 核對店家回傳的同意書（商店印鑑、代表人簽章），確認後結案
     python apply_review.py --status approved   # 純瀏覽（例如看目前卡在等套版的申請）
+    python apply_review.py --complete 20261006-01    # 收到店家回信、核對同意書用印無誤後標記完成
     python apply_review.py --abandon 20260909-03     # 把指定申請標記為放棄/不予受理
     python apply_review.py --find 統編或店名或電話      # 店家忘了申請編號/查詢碼時，搜尋並顯示
 
@@ -26,8 +27,11 @@
 店家上傳的合約書並用作業系統預設的關聯程式開啟，讓你人工看內容；核准後直接變成
 contract_ready，沒有套版這個動作。
 
-店家在網頁或 LINE 官方帳號傳回用印掃描檔後（sdd5.md §4.7、§4.7.1），狀態會自動
-變成 merchant_signed，不需要在這裡手動標記。
+2026-10-28 起（sdd5.md §4.7.2）同意書改由職工福利行政小組用 Email 寄給店家，店家
+蓋章後直接回信；網頁上傳與 LINE 回傳已停用，系統不會知道店家回信了，狀態會停在
+contract_ready。收到回信、核對商店印鑑與代表人簽章無誤後，用 `--complete <申請編號>`
+標記完成（menu.py「收到店家回信，標記完成」）。停用前已在網頁上傳、狀態是
+merchant_signed 的申請，仍用 `--status merchant_signed` 核對。
 """
 import argparse
 import os
@@ -275,15 +279,40 @@ def review_merchant_signed(app: dict):
     print(f"已標記完成：{result}")
 
 
+def complete_by_email(application_id: str):
+    """店家用 Email 回傳蓋好章的同意書後（sdd5.md §4.7.2），人工核對無誤再標記 completed。"""
+    matches = [a for a in fetch_applications("") if a.get("applicationId") == application_id]
+    if not matches:
+        print(f"找不到申請編號 {application_id}")
+        return
+    app = matches[0]
+    print_application(app)
+    if app.get("status") not in ("contract_ready", "merchant_signed"):
+        print(f"這筆申請目前狀態是「{app.get('status')}」，只有同意書已寄出（contract_ready）"
+              "或店家已回傳（merchant_signed）的申請才能標記完成，未變更")
+        return
+    answer = input("已收到店家回信，且商店印鑑、代表人簽章都已蓋好？標記完成請輸入 y：").strip().lower()
+    if answer != "y":
+        print("未變更")
+        return
+    print(f"已標記完成：{submit_update_status(application_id, 'completed')}")
+    print("提醒：記得把店家回信的同意書檔案存檔，並到 Notes 新增這家店後同步（menu.py「同步特約商店 + 福利公告」）。")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--status", default="pending", help="要列出的申請狀態（預設 pending）")
+    parser.add_argument("--complete", metavar="APPLICATION_ID", help="收到店家 Email 回傳的同意書、核對無誤後標記為 completed")
     parser.add_argument("--abandon", metavar="APPLICATION_ID", help="把指定申請標記為 abandoned（放棄/不予受理），不會進入其他審核流程")
     parser.add_argument("--find", metavar="關鍵字", help="搜尋所有狀態的申請（店名/負責人/聯絡人/統編/電話/Email/申請編號），顯示申請編號與查詢碼")
     args = parser.parse_args()
 
     if args.find:
         find_applications(args.find)
+        return
+
+    if args.complete:
+        complete_by_email(args.complete)
         return
 
     if args.abandon:

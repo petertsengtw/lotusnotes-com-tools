@@ -331,7 +331,12 @@ def upload_signed_file(req: https_fn.Request) -> https_fn.Response:
     完全公開的上傳入口，防護：申請編號+查詢碼驗證、狀態必須是可上傳的（見
     applications.UPLOAD_ACCEPTING_STATUSES）、檔案類型/大小/檔頭位元組檢查、每日每 IP
     次數限制（不管驗證過不過都先計次，避免被拿來狂試查詢碼）。
+
+    2026-10-28 停用（sdd5.md §4.7.2）：同意書改由職工福利行政小組用 Email 寄給店家、店家
+    直接回信，不再開放網頁上傳。端點保留但一律回 410，下面的程式碼留著備查。
     """
+    return _json_response({"ok": False, "error": "upload_disabled"}, 410)
+
     if req.method != "POST":
         return _json_response({"ok": False, "error": "method_not_allowed"}, 405)
 
@@ -552,9 +557,8 @@ def line_webhook(req: https_fn.Request) -> https_fn.Response:
         print("line_webhook: invalid signature")
         return _json_response({"ok": False, "error": "invalid_signature"}, 400)
 
-    payload = req.get_json(silent=True) or {}
-    db = _db()
-    for event in payload.get("events", []):
-        _handle_line_event(db, event)
-
+    # 2026-10-28 停用店家 LINE 身分綁定與用印檔案回傳（sdd5.md §4.7.2）：同意書改用 Email
+    # 寄送與回信。仍驗證簽章並回 200（LINE 平台要求 webhook 正常回應），但不處理任何事件、
+    # 不回覆訊息；_handle_line_event 留著備查。要完全關閉，可在 LINE Official Account
+    # Manager 的「回應設定」把 Webhook 關掉。
     return _json_response({"ok": True})

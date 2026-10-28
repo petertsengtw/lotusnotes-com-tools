@@ -18,12 +18,16 @@
   3. 用既有 SSH 金鑰把 PDF 上傳到 Ubuntu 網站伺服器一個隨機路徑（每筆申請各自一組
      token，目錄列表沿用既有伺服器設定回 403）。
   4. 呼叫 admin_mark_contract_ready 把下載網址寫回 Firestore，狀態轉 contract_ready。
+  5. 另存一份到 store/output/同意書/（2026-10-28 起同意書改由職工福利行政小組用 Email
+     附件寄給店家，見 sdd5.md §4.7.2），並印出店家申請時填的 Email 方便寄信。
 
 套版用的範本檔案處理完一律 Close(SaveChanges=False)，讓範本母片保持乾淨，下一筆
 申請可以重複拿來套版。
 """
 import os
+import re
 import secrets
+import shutil
 import subprocess
 import tempfile
 
@@ -197,6 +201,18 @@ def mark_contract_ready(application_id: str, contract_url: str):
         raise SystemExit(f"回寫失敗（HTTP {resp.status_code}）：{resp.text}")
 
 
+LOCAL_COPY_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "output", "同意書")
+
+
+def save_local_copy(pdf_path: str, app: dict) -> str:
+    """另存一份給職工福利行政小組當 Email 附件寄出（sdd5.md §4.7.2）。"""
+    os.makedirs(LOCAL_COPY_DIR, exist_ok=True)
+    safe_name = re.sub(r'[\\/:*?"<>|]', "_", app.get("storeName") or "")
+    dest = os.path.join(LOCAL_COPY_DIR, f"{app['applicationId']}_{safe_name}_特約商店同意書.pdf")
+    shutil.copyfile(pdf_path, dest)
+    return dest
+
+
 def main():
     apps = fetch_approved_applications()
     if not apps:
@@ -213,9 +229,12 @@ def main():
             with tempfile.TemporaryDirectory() as tmp_dir:
                 pdf_path = os.path.join(tmp_dir, f"{application_id}.pdf")
                 render_contract_pdf(word, app, pdf_path)
+                local_copy = save_local_copy(pdf_path, app)
                 contract_url = upload_and_get_url(pdf_path)
             mark_contract_ready(application_id, contract_url)
             print(f"完成：{contract_url}")
+            print(f"  寄信附件：{local_copy}")
+            print(f"  店家 Email：{app.get('email') or '（申請資料沒有 Email，請改用電話聯繫）'}")
     finally:
         word.Quit()
 

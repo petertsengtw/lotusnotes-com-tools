@@ -37,8 +37,10 @@ MENU = [
     ("特約商店線上申請", [
         {"title": "審核待審申請", "desc": "逐筆審核 pending 的申請（核准/婉拒，含統編查證）",
          "script": "store/apply_review.py"},
-        {"title": "處理店家已回傳用印檔", "desc": "檢查店家在網頁或 LINE 回傳的同意書，確認已蓋章後標記完成",
+        {"title": "處理店家已回傳用印檔", "desc": "核對停用網頁上傳前，店家已在網頁或 LINE 回傳的檔案（10/28 前的舊件），確認後標記完成",
          "script": "store/apply_review.py", "args": ["--status", "merchant_signed"]},
+        {"title": "收到店家回信，標記完成", "desc": "店家 Email 回傳蓋好章的同意書、核對無誤後，把該申請標記為完成",
+         "script": "store/apply_review.py", "prompts": [("申請編號（例如 20261006-01）", "--complete")]},
         {"title": "瀏覽已核准申請", "desc": "純列出已核准、等待產生同意書的申請，不會有任何變更",
          "script": "store/apply_review.py", "args": ["--status", "approved"]},
         {"title": "查詢申請資料", "desc": "用店名/統編/電話搜尋，顯示店家填的完整表單、處理進度、申請編號與查詢碼",
