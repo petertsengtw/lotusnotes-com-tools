@@ -11,7 +11,9 @@
 都是同一份，不會因為用哪個部門的碼而有差異。
 """
 import argparse
+import json
 import os
+from datetime import datetime
 
 import requests
 import urllib3
@@ -26,6 +28,20 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 FUNCTIONS_BASE_URL = os.getenv("STORE_AUTH_FUNCTIONS_BASE_URL")
 ADMIN_SHARED_SECRET = os.getenv("ADMIN_SHARED_SECRET")
 LIFF_URL = os.getenv("STORE_LIFF_URL", "")
+# 換碼紀錄：只記效期、不記驗證碼本身，給 expiry_report.py 每天檢查「驗證碼快到期」用
+ROTATION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "output", "code_rotation.json")
+
+
+def record_rotation(label: str, valid_until: str):
+    try:
+        with open(ROTATION_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = {}
+    data[label] = {"validUntil": valid_until, "rotatedAt": datetime.now().strftime("%Y-%m-%d %H:%M")}
+    os.makedirs(os.path.dirname(ROTATION_FILE), exist_ok=True)
+    with open(ROTATION_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
 
 
 def main():
@@ -49,6 +65,7 @@ def main():
     result = resp.json()
     code = result["code"]
     valid_until = result["validUntil"]
+    record_rotation(args.label, valid_until)
 
     print(f"【{args.label}】已產生新驗證碼：{code}（效期至 {valid_until}）")
     print()

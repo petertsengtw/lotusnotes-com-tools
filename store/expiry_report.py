@@ -13,6 +13,10 @@
 某天執行失敗（例如 Notes 開著），隔天會一併補通知。到期日在 Notes 改過（續約展延）
 的店家視為新的一輪，下次進入 60 天範圍時會再通知。
 
+另外檢查查詢頁驗證碼效期（broadcast_code.py 換碼時記在 store/output/code_rotation.json，
+只記效期不記碼）：到期前 14 天（--code-days）與已過期各用 LINE 通知一次。這段不連 Notes，
+Notes 開著也照常提醒；沒有換碼紀錄時（還沒用新版 broadcast_code.py 換過碼）只會略過。
+
 執行前要先關閉 HCL Notes 用戶端（開著時 ID 檔會被鎖住）。
 """
 import argparse
@@ -32,6 +36,7 @@ load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env
 
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "output")
 STATE_FILE = os.path.join(OUTPUT_DIR, "expiry_notified.json")
+ROTATION_FILE = os.path.join(OUTPUT_DIR, "code_rotation.json")  # broadcast_code.py 換碼時寫入
 LINE_MAX_CHARS = 4800  # LINE 單則文字上限 5000，留一點餘裕
 
 
@@ -150,14 +155,57 @@ def build_message(new_expired, new_expiring, today, days):
     return "\n".join(parts)
 
 
+def check_codes(today, warn_days, notify):
+    """驗證碼效期檢查（sdd3.md §5.5，效期 90 天）。資料來源是 broadcast_code.py 換碼時寫的
+    code_rotation.json，後端沒有查詢現行驗證碼的端點；同一組效期只在「剩 warn_days 天內」
+    與「已過期」各通知一次。不連 Notes，所以放在讀 Notes 之前，Notes 開著也照常提醒。"""
+    try:
+        with open(ROTATION_FILE, encoding="utf-8") as f:
+            rotations = json.load(f)
+    except (OSError, ValueError):
+        print(f"驗證碼效期：尚無換碼紀錄（下次用 menu.py「換新驗證碼」換碼後開始追蹤）\n")
+        return
+
+    lines, keys = [], []
+    state = load_state() if notify else {}
+    print("驗證碼效期：")
+    for label, info in rotations.items():
+        until = datetime.fromisoformat(info["validUntil"].replace("Z", "+00:00"))
+        until_day = until.astimezone().date() if until.tzinfo else until.date()
+        left = (until_day - today).days
+        status = f"已過期 {-left} 天" if left < 0 else f"剩 {left} 天"
+        print(f"  【{label}】效期至 {until_day}（{status}，{info.get('rotatedAt', '?')} 換碼）")
+        kind = "code-expired" if left < 0 else ("code-soon" if left <= warn_days else None)
+        if kind:
+            key = f"{kind}|{label}|{info['validUntil']}"
+            if key not in state:
+                keys.append(key)
+                lines.append(f"・【{label}】{until_day} {'已過期，新同仁目前無法完成驗證' if left < 0 else f'到期，剩 {left} 天'}")
+    print()
+
+    if notify and lines:
+        send_line(f"[驗證碼到期提醒] {today}\n" + "\n".join(lines)
+                  + "\n\n請用 menu.py「換新驗證碼」換碼，並更新院內公佈欄公告（已驗證的同仁不受影響）。")
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+        state.update({k: stamp for k in keys})
+        save_state(state)
+        print(f"已發 LINE 驗證碼到期提醒（{len(lines)} 組）\n")
+
+
 def main():
     p = argparse.ArgumentParser(description="特約商店到期提醒（只讀）")
     p.add_argument("--days", type=int, default=60, help="提前幾天提醒（預設 60）")
     p.add_argument("--expired-days", type=int, default=180, help="已過期的店家列出最近幾天內的（預設 180）")
+    p.add_argument("--code-days", type=int, default=14, help="驗證碼到期前幾天提醒（預設 14）")
     p.add_argument("--notify", action="store_true", help="把還沒通知過的店家用 LINE 推播（排程用）")
     args = p.parse_args()
 
     today = date.today()
+    try:
+        check_codes(today, args.code_days, args.notify)
+    except Exception as e:  # 驗證碼檢查失敗不影響後面的店家到期檢查
+        print(f"驗證碼效期檢查失敗：{e}\n")
+
     try:
         stores = fetch_active_stores(include_expired=True)
     except Exception as e:
