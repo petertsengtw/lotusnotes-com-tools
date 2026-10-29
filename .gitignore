@@ -13,3 +13,4 @@ bulletin/output/
 firebase/*-debug.log
 firebase/.firebase/
 store/TODO.md
+payslip/output/

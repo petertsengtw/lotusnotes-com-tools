@@ -1,13 +1,14 @@
 # autowork-lotusNotesCOM - Lotus Notes 自動化工具
 
-透過 Lotus Notes COM API 操作院內 Notes 資料庫的自動化工具集，目前有六項功能：
+透過 Lotus Notes COM API 操作院內 Notes 資料庫的自動化工具集，目前有七項功能：
 
 - **功能一・打卡**：執行簽到/簽退，過程中順便完成院內 Portal 上網認證，並用 LINE 推播打卡結果通知。
 - **功能二・新聞稿擷取**：從 Notes 資料庫擷取新聞稿內容與圖片，存到本機
 - **功能三・上傳至 Joomla**：把擷取到的新聞稿透過 REST API 上傳到 Joomla 4 官網，存成草稿文章（圖片放回原位、圖說在下、自動設摘要圖片）；上傳前查重，標題相似的列為待確認。**每週一 07:00 排程自動跑**，有新草稿或待確認時用 LINE 通知
 - **功能四・特約商店查詢頁**：從 Notes 資料庫匯出特約商店優惠清單，部署成一個**限本院同仁使用**的查詢頁；同仁透過 LINE 官方帳號（LINE@）加好友、在 LIFF 頁完成身分綁定驗證後即可查詢，後端為 Firebase Cloud Functions + Firestore
 - **功能五・福利公告查詢**：從院內公佈欄匯出職工福利行政小組發布的公告（含圖片），部署成另一個限本院同仁使用的查詢頁，跟功能四共用同一套 LINE 身分驗證，但公告資料存在 Ubuntu 網站伺服器，不進 Firebase
-- **功能六・特約商店線上申請**：店家線上填表申請加入特約，職工福利小組審核通過後系統自動產生「特約商店同意書」PDF（2026-10 起由合約書改為同意書，只需店家核章），店家蓋章後可直接在網頁上傳或透過 LINE 官方帳號回傳掃描檔，取代原本純電話/Email 聯繫的方式，詳見 `sdd5.md`
+- **功能六・特約商店線上申請**：店家線上填表申請加入特約，職工福利小組審核通過後系統自動產生「特約商店同意書」PDF（2026-10 起由合約書改為同意書，只需店家核章），職工福利小組用 Email 把同意書寄給店家、店家蓋章後直接回信（2026-10-28 起；網頁上傳與 LINE 回傳已停用）；店家一送出申請就用 LINE 推播提醒管理者審查，詳見 `sdd5.md`
+- **功能七・個人薪資條統計**：從 Notes「電子薪資條」資料庫讀出本人歷年歷月的薪資條，匯出成 CSV，並畫出每月實發、每年應發（依大類）兩張長條圖；純本機、只讀，輸出不進 git，詳見 `sdd6.md`
 
 各功能的詳細說明見下方對應章節。
 
@@ -15,7 +16,7 @@
 
 ## 系統流程圖
 
-> 下圖涵蓋功能一～五。功能六（特約商店線上申請，含表單、審核、同意書套版、LINE 綁定與用印回傳）自成一套較複雜的流程，畫在 `sdd5.md` 開頭的流程圖裡，不重複畫在這裡。
+> 下圖涵蓋功能一～五。功能六（特約商店線上申請，含表單、審核、同意書套版、Email 寄送與回信結案）自成一套較複雜的流程，畫在 `sdd5.md` 開頭的流程圖裡，不重複畫在這裡。功能七（個人薪資條）只是「Notes → CSV → 長條圖」，架構見 `sdd6.md` §4.1。
 
 ```mermaid
 flowchart TD
@@ -450,7 +451,18 @@ venv32\Scripts\python.exe store\generate_contracts.py
 STORE_PUBLIC_BASE_URL=https://hlm.tzuchi.com.tw/store
 ```
 
-**Cloud Functions 新增端點**（`firebase/functions/main.py`）：`apply`（公開，店家送出申請）、`application_status`（公開，查詢進度）、`upload_signed_file`（公開，店家在查詢頁直接上傳蓋好章的同意書掃描檔，主要回傳管道，見 `sdd5.md` §4.7.1）、`download_file`（公開＋admin，下載店家自有合約書／用印回傳掃描檔）、`admin_list_applications`／`admin_review_application`／`admin_mark_contract_ready`／`admin_update_status`（admin-only，分別給 `apply_review.py`／`generate_contracts.py` 呼叫）、`line_webhook`（公開但驗證 LINE 簽章，處理店家 LINE 身分綁定與用印檔案接收，見下方）。這是本專案第一次用到 **Firebase Storage**（店家上傳的自有合約書、LINE 回傳的用印掃描檔都存在這裡，bucket 規則整個鎖死，只有 Admin SDK 能讀寫），`firebase/functions/.env` 需新增 `STORAGE_BUCKET_NAME`（原本想叫 `FIREBASE_STORAGE_BUCKET`，但 `firebase deploy` 會拒絕 `.env` 裡以 `FIREBASE_` 開頭的變數名稱，實測部署失敗才改名）。
+**Cloud Functions 新增端點**（`firebase/functions/main.py`）：`apply`（公開，店家送出申請）、`application_status`（公開，查詢進度）、`upload_signed_file`（2026-10-28 起停用，一律回 410 `upload_disabled`；原為店家在查詢頁上傳蓋好章的同意書，見 `sdd5.md` §4.7.1、§4.7.2）、`download_file`（公開＋admin，下載店家自有合約書／用印回傳掃描檔）、`admin_list_applications`／`admin_review_application`／`admin_mark_contract_ready`／`admin_update_status`（admin-only，分別給 `apply_review.py`／`generate_contracts.py` 呼叫）、`line_webhook`（公開但驗證 LINE 簽章，處理店家 LINE 身分綁定與用印檔案接收，見下方）。這是本專案第一次用到 **Firebase Storage**（店家上傳的自有合約書、LINE 回傳的用印掃描檔都存在這裡，bucket 規則整個鎖死，只有 Admin SDK 能讀寫），`firebase/functions/.env` 需新增 `STORAGE_BUCKET_NAME`（原本想叫 `FIREBASE_STORAGE_BUCKET`，但 `firebase deploy` 會拒絕 `.env` 裡以 `FIREBASE_` 開頭的變數名稱，實測部署失敗才改名）。
+
+**新申請 LINE 即時提醒**（2026-10-29 上線）：`apply` 把申請存進 Firestore 後，推一則 LINE 給管理者（店名、類別、申請編號，不含負責人／電話／Email），提醒執行 `menu.py`「審核待審申請」。用的是跟打卡、到期提醒**同一個通知 bot**，不是店家用的「花蓮職工福利行政小組」官方帳號；憑證設成 Cloud Functions 的 secret（值跟根目錄 `.env` 的 `LINE_CHANNEL_TOKEN`／`LINE_USER_ID` 相同）：
+
+```bash
+cd firebase
+npx firebase-tools functions:secrets:set ADMIN_NOTIFY_LINE_TOKEN
+npx firebase-tools functions:secrets:set ADMIN_NOTIFY_LINE_USER_ID
+npx firebase-tools deploy --only functions:apply
+```
+
+推播失敗只記 log（`line_messaging.push_admin_text`），不影響店家送出申請。之後換通知 bot 的 token 時，`.env` 跟這兩個 secret 都要更新。
 
 **統一編號查證的已知限制**（`store/tax_id_lookup.py`，見 `sdd5.md` §4.10、§6）：「統編查公司名稱」（公司登記）實測免申請即可用；「商業統一編號查商號名稱」（商業/商號登記，特約商店裡更常見的類型）實測需要向經濟部申請 IP 白名單才能用，這台機器目前還沒申請，`apply_review.py` 審核時會清楚顯示「查證功能未開通」，不會誤判成「查無登記資料」。
 
@@ -485,6 +497,32 @@ venv32\Scripts\python.exe store\apply_review.py --find 23456789
 
 ---
 
+## 功能七：個人薪資條統計（`payslip/`，見 `sdd6.md`）
+
+從 `hladmin2/medicine/Tzuchi` 上的「電子薪資條」資料庫（`elsPayment.nsf`，View「所有薪資條」）讀出本人所有薪資條（每月薪資條＋獎勵金），整理成 CSV 並畫兩張長條圖。資料庫有讀者欄位，用自己的 Notes ID 只讀得到自己的薪資條。
+
+```bash
+# 匯出 CSV，完成後自動畫長條圖（需先關閉 Notes 用戶端）
+venv32\Scripts\python.exe payslip\export_payslip.py
+
+# 只用現有 CSV 重畫長條圖（不讀 Notes）
+venv32\Scripts\python.exe payslip\make_payslip_chart.py
+```
+
+也可從 `menu.py`「個人薪資條」執行。輸出都在 `payslip/output/`：
+
+| 檔案 | 內容 |
+|---|---|
+| `payslip.csv` | 每張薪資條一列：年月、發薪日、表單、部門、應發／應扣／實發合計，加上各明細項目（扣項為負數）；UTF-8 with BOM，Excel 直接開 |
+| `payslip_monthly.png` | 每月實發金額，同月有獎勵金時疊在月薪上方 |
+| `payslip_yearly.png` | 每年應發依五大類堆疊（本薪、加給津貼、加班／積休、績效獎金、年終與其他獎金），頂端標實發合計 |
+
+- **隱私**：本 repo 是公開的，`payslip/output/` 已列入 `.gitignore`；身分證字號、銀行帳號欄位不輸出；匯出時畫面只印筆數、年月範圍與核對結果，不印金額。
+- **核對**：每筆明細加總都會跟薪資條上的應發／應扣／實發合計比對，不符會列出年月。明細分在兩個欄位（`fd_ItmeNamePay` 固定項目、`fd_OtherPayment` 績效獎金／加班費／停車費等），只讀其中一個會對不上。
+- 新的明細項目名稱若不含既有關鍵字，長條圖會歸到「其他」，需要時調整 `make_payslip_chart.py` 的 `CATEGORIES`。
+
+---
+
 ## 工具腳本
 
 | 檔案 | 說明 |
@@ -509,11 +547,16 @@ venv32\Scripts\python.exe store\apply_review.py --find 23456789
 | `bulletin/deploy_bulletin.py` | 匯出公告 JSON + 圖片，透過 SSH 金鑰部署到 Ubuntu 網站伺服器（見「功能五」） |
 | `sync_all.py` | 一次跑完 `store/sync_stores_to_firestore.py` + `bulletin/deploy_bulletin.py`，Lotus 資料更新後的日常同步用這支就好 |
 | `store/deploy_apply.py` | 部署 `store/web/apply.html`、`apply_status.html` 到 Ubuntu 網站伺服器（見「功能六」） |
-| `store/apply_review.py` | 互動式審核特約商店線上申請，含統一編號查證提示；`--status merchant_signed` 核對店家已回傳的同意書、`--abandon` 標記放棄、`--find` 用店名/統編/電話搜尋顯示申請編號與查詢碼（店家忘記時用） |
+| `store/apply_review.py` | 互動式審核特約商店線上申請，含統一編號查證提示；`--complete` 店家 Email 回信後標記完成、`--status merchant_signed` 核對 10/28 前店家已在網頁或 LINE 回傳的舊件、`--abandon` 標記放棄、`--find` 用店名/統編/電話搜尋顯示申請編號與查詢碼（店家忘記時用） |
 | `store/tax_id_lookup.py` | 共用模組：呼叫經濟部開放資料 API 查證統一編號是否真實存在 |
 | `store/prepare_consent_template.py` | 一次性把 `template-consent.docx`（特約商店同意書原稿）轉成含 `{{...}}` 佔位符的套版範本 `templates/consent_template.docx`，同意書改版才需要重跑（純 Python 改 docx，不需要開 Word） |
 | `store/preview_contract.py` | 用假資料快速套一次同意書並自動開啟 PDF（`--until` 預覽「至指定日期止」），改範本後排版調整/確認用，不需要 Firebase/SSH 相關 `.env` 設定 |
-| `store/generate_contracts.py` | 把已核准的申請套版產生同意書 PDF，上傳到網站伺服器並回寫下載網址 |
+| `store/generate_contracts.py` | 把已核准的申請套版產生同意書 PDF，上傳到網站伺服器並回寫下載網址；另存一份到 `store/output/同意書/` 供 Email 附件用 |
+| `store/expiry_report.py` | 列出已過期、60 天內到期的特約商店，並檢查查詢頁驗證碼效期；排程「特約商店到期提醒」每個工作日 17:45 執行，有新項目時發 LINE |
+| `store/make_announcement.py` | 產生新增特約商店的全院公告圖（`--from-notes 店名關鍵字`） |
+| `payslip/inspect_payslip.py` | 列出 elsPayment.nsf（電子薪資條）的 View 與前兩筆文件欄位（維護用，只印畫面） |
+| `payslip/export_payslip.py` | 匯出本人薪資條成 `payslip/output/payslip.csv`，並自動畫長條圖（見「功能七」） |
+| `payslip/make_payslip_chart.py` | 依 `payslip.csv` 畫每月、每年長條圖（Pillow，不讀 Notes） |
 
 ---
 

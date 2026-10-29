@@ -83,6 +83,12 @@ MENU = [
         {"title": "新聞稿每日自動上稿（手動跑一次）", "desc": "擷取最近 7 天 → 上傳 → 有結果就發 LINE（排程跑的就是這支，需先關閉 Notes）",
          "script": "news_daily.py"},
     ]),
+    ("個人薪資條", [
+        {"title": "匯出薪資條 CSV 與長條圖", "desc": "讀 Notes 電子薪資條，輸出 CSV 與每月／每年長條圖到 payslip/output/（只讀，需先關閉 Notes）",
+         "script": "payslip/export_payslip.py"},
+        {"title": "重畫薪資長條圖", "desc": "只用現有的 payslip.csv 重畫長條圖，不讀 Notes",
+         "script": "payslip/make_payslip_chart.py"},
+    ]),
     ("打卡（會實際操作 Lotus Notes）", [
         {"title": "簽到", "desc": "在 Lotus Notes 打卡系統執行簽到",
          "script": "auto_checkin.py", "args": ["in"], "confirm": "會實際送出簽到。"},
