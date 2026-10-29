@@ -411,3 +411,16 @@ def review_application(
 
     ref.update(update)
     return {"ok": True, "status": update["status"]}
+
+
+def new_application_notice(data: dict, application_id: str) -> str:
+    """新申請的 LINE 提醒文字。只放店名、類別、編號——不放負責人、電話、Email，
+    避免個資留在聊天紀錄裡；細節到 menu.py「審核待審申請」看。"""
+    store = (data.get("storeName") or "").strip()[:40]
+    category = (data.get("businessCategory") or "").strip()[:20]
+    lines = ["🆕 特約商店新申請", f"商店：{store}"]
+    if category:
+        lines.append(f"類別：{category}")
+    lines.append(f"編號：{application_id}")
+    lines.append("請執行 menu.py「審核待審申請」")
+    return "\n".join(lines)

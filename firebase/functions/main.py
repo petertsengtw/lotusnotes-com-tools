@@ -234,7 +234,7 @@ def _client_ip(req: https_fn.Request) -> str:
     return req.remote_addr or "unknown"
 
 
-@https_fn.on_request(cors=_PUBLIC_CORS)
+@https_fn.on_request(cors=_PUBLIC_CORS, secrets=["ADMIN_NOTIFY_LINE_TOKEN", "ADMIN_NOTIFY_LINE_USER_ID"])
 def apply(req: https_fn.Request) -> https_fn.Response:
     """
     店家線上申請加入特約（sdd5.md §4.3、§4.4）。完全公開、無需登入，必須假設會被
@@ -285,6 +285,8 @@ def apply(req: https_fn.Request) -> https_fn.Response:
         storage_utils.upload_bytes(own_template_storage_path, file_bytes, content_type)
 
     result = applications.create_application(_db(), data, ip, own_template_storage_path)
+    # 申請已存檔才通知；push_admin_text 失敗不拋例外，不影響回給店家的結果。
+    line_messaging.push_admin_text(applications.new_application_notice(data, result["applicationId"]))
     return _json_response({"ok": True, **result})
 
 

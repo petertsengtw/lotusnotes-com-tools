@@ -167,3 +167,16 @@ def test_is_consent():
     assert not applications.is_consent({"contractSource": hospital, "status": "contract_ready"})
     assert not applications.is_consent({"contractSource": hospital, "status": "completed"})
     assert not applications.is_consent({"contractSource": applications.CONTRACT_SOURCE_OWN, "status": "contract_ready"})
+
+
+def test_new_application_notice_has_store_and_id_but_no_personal_data():
+    data = {"storeName": " 測試小舖 ", "businessCategory": "餐飲", "ownerName": "王小明",
+            "phone": "0912345678", "email": "a@example.com"}
+    text = applications.new_application_notice(data, "20261029-AB")
+    assert "測試小舖" in text and "餐飲" in text and "20261029-AB" in text
+    assert "王小明" not in text and "0912345678" not in text and "a@example.com" not in text
+
+
+def test_new_application_notice_without_category():
+    text = applications.new_application_notice({"storeName": "小舖"}, "X")
+    assert "類別" not in text

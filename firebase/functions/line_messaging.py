@@ -12,6 +12,7 @@ import os
 import requests
 
 REPLY_URL = "https://api.line.me/v2/bot/message/reply"
+PUSH_URL = "https://api.line.me/v2/bot/message/push"
 CONTENT_URL_TEMPLATE = "https://api-data.line.me/v2/bot/message/{message_id}/content"
 
 
@@ -51,3 +52,28 @@ def download_content(message_id: str) -> tuple[bytes, str] | None:
     if resp.status_code != 200:
         return None
     return resp.content, resp.headers.get("Content-Type", "application/octet-stream")
+
+
+def push_admin_text(text: str) -> None:
+    """推播給管理者本人（新申請提醒等）。
+
+    用的是管理者自己的通知 bot（ADMIN_NOTIFY_LINE_TOKEN／ADMIN_NOTIFY_LINE_USER_ID，
+    與本機 .env 的 LINE_CHANNEL_TOKEN／LINE_USER_ID 同一組），不是上面店家用的官方帳號。
+    失敗只記 log、不拋例外：通知失敗不能讓店家的申請跟著失敗。
+    """
+    token = os.environ.get("ADMIN_NOTIFY_LINE_TOKEN", "")
+    user_id = os.environ.get("ADMIN_NOTIFY_LINE_USER_ID", "")
+    if not token or not user_id:
+        print("line_messaging.push_admin_text skipped: admin notify secrets not set")
+        return
+    try:
+        resp = requests.post(
+            PUSH_URL,
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={"to": user_id, "messages": [{"type": "text", "text": text}]},
+            timeout=10,
+        )
+        if resp.status_code != 200:
+            print(f"line_messaging.push_admin_text HTTP {resp.status_code}: {resp.text[:200]}")
+    except requests.RequestException as e:
+        print(f"line_messaging.push_admin_text failed: {e}")
