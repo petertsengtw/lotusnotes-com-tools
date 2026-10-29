@@ -166,7 +166,7 @@ venv32\Scripts\python.exe auto_checkin.py out
 |---|---|---|
 | `SERVER` | Domino 伺服器 | `hladmin2/medicine/Tzuchi` |
 | `DB_PATH` | 打卡資料庫路徑 | `moghuman\hmsign.nsf` |
-| `USER` | Notes 使用者名稱 | `曾建瑋/medicine/Tzuchi` |
+| `USER` | Notes 使用者名稱（改成自己的） | 例：`王小明/medicine/Tzuchi` |
 | `SIGN_TYPE` | 班別代碼 | `N`（正常班） |
 
 班別代碼：`N`=正常班　`A`=加班　`C`=OnCall　`S`=交接班
