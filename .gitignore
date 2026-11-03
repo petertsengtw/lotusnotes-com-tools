@@ -7,6 +7,7 @@ checkin.log
 news_daily.log
 holidays.txt
 /output/
+/output_diary/
 store/output/
 bulletin/output/
 .pytest_cache/

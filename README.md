@@ -4,7 +4,7 @@
 
 - **功能一・打卡**：執行簽到/簽退，過程中順便完成院內 Portal 上網認證，並用 LINE 推播打卡結果通知。
 - **功能二・新聞稿擷取**：從 Notes 資料庫擷取新聞稿內容與圖片，存到本機
-- **功能三・上傳至 Joomla**：把擷取到的新聞稿透過 REST API 上傳到 Joomla 4 官網，存成草稿文章（圖片放回原位、圖說在下、自動設摘要圖片）；上傳前查重，標題相似的列為待確認。**每週一 07:00 排程自動跑**，有新草稿或待確認時用 LINE 通知
+- **功能三・上傳至 Joomla**：把擷取到的新聞稿與**醫院日誌**透過 REST API 上傳到 Joomla 4 官網（新聞稿分類 8、日誌分類 23），存成草稿文章（圖片放回原位、圖說在下、自動設摘要圖片）；上傳前查重，標題相似的列為待確認。**每週一 07:00 排程自動跑**，每次都用 LINE 通知結果
 - **功能四・特約商店查詢頁**：從 Notes 資料庫匯出特約商店優惠清單，部署成一個**限本院同仁使用**的查詢頁；同仁透過 LINE 官方帳號（LINE@）加好友、在 LIFF 頁完成身分綁定驗證後即可查詢，後端為 Firebase Cloud Functions + Firestore
 - **功能五・福利公告查詢**：從院內公佈欄匯出職工福利行政小組發布的公告（含圖片），部署成另一個限本院同仁使用的查詢頁，跟功能四共用同一套 LINE 身分驗證，但公告資料存在 Ubuntu 網站伺服器，不進 Firebase
 - **功能六・特約商店線上申請**：店家線上填表申請加入特約，職工福利小組審核通過後系統自動產生「特約商店同意書」PDF（2026-10 起由合約書改為同意書，只需店家核章），職工福利小組用 Email 把同意書寄給店家、店家蓋章後直接回信（2026-10-28 起；網頁上傳與 LINE 回傳已停用）；店家一送出申請就用 LINE 推播提醒管理者審查，詳見 `sdd5.md`
@@ -42,9 +42,9 @@ flowchart TD
     A --> NB[task_news_daily.bat\n每週一 07:00]
     NB --> ND[news_daily.py]
     N([手動執行]) --> O
-    ND --> O[query_news.py --days 14]
+    ND --> O[query_news.py --days 14\n新聞稿、日誌各跑一次]
     O --> P[Lotus Notes COM API]
-    P --> Q[(mddpdoc.nsf\n新聞稿資料庫)]
+    P --> Q[(mddpdoc.nsf\n新聞稿／醫院日誌 View)]
     Q --> R[news_dxl.py 解析 DXL\noutput/ 文字、圖片、layout.json]
 
     ND --> S
@@ -203,7 +203,7 @@ venv32\Scripts\python.exe auto_checkin.py out
 |---|---|
 | `task_checkin_in.bat` | 排程簽到（建議設定 08:00） |
 | `task_checkin_out.bat` | 排程簽退（建議設定 17:00） |
-| `task_news_daily.bat` | 新聞稿自動上稿（`news_daily.py --days 14`，見「功能三」）；排程名稱「新聞稿每週自動上稿」（工作排程器 autowork 資料夾），**每週一 07:00**。要排在 Notes 用戶端沒開的時段，且不要跟打卡同一時間 |
+| `task_news_daily.bat` | 新聞稿＋日誌自動上稿（`news_daily.py --days 14`，見「功能三」）；排程名稱「新聞稿每週自動上稿」（工作排程器 autowork 資料夾），**每週一 07:00**。要排在 Notes 用戶端沒開的時段，且不要跟打卡同一時間 |
 
 設定方式：工作排程器 → 建立基本工作 → 觸發程序選「每天」→ 動作選「啟動程式」→ 選擇對應 `.bat` 檔。
 
@@ -287,21 +287,46 @@ images/01news/2026/05/0513/BCE1730B/img_000.jpg
 
 **文章狀態：** 上傳後為**草稿（Unpublished）**，需至後台審核後手動發佈。
 
+### 醫院日誌（`--kind diary`）
+
+日誌跟新聞稿在同一個 `mddpdoc.nsf`、同一種表單，擷取與上傳共用同一套程式，加 `--kind diary` 即可；兩者的差異集中在 `joomla_kinds.py`：
+
+| | 新聞稿（預設 `--kind news`） | 日誌（`--kind diary`） |
+|---|---|---|
+| Notes View | 新聞稿 | 醫院日誌 |
+| 本機資料夾 | `output/` | `output_diary/` |
+| Joomla 分類 | 8（`.env` 的 `JOOMLA_CATEGORY_ID`） | 23（`JOOMLA_DIARY_CATEGORY_ID`，可不設） |
+| 圖片資料夾 | `images/01news/…` | `images/02diary/…`（`JOOMLA_DIARY_MEDIA_FOLDER`，可不設） |
+| 別名 | `news20261103001` | `log20261031001` |
+| 標題整理 | 去掉開頭 `17/`、結尾 `(作者)` | 去掉開頭 `2026/10/19花蓮慈濟醫院日誌——` |
+
+日誌內文另外略過呈閱用的「恭請／恭呈／敬呈 上人慈閱」「(花蓮慈院)公共傳播室謹誌」「2026/10/19花蓮慈濟醫院日誌」行，**保留**其後的摘要段落（比照人工上稿的 4697）。日期（別名、圖片資料夾、發佈時間）用 Notes 文件建立日期 `fd_Date`，不是標題裡的活動日期。
+
+```powershell
+venv32\Scripts\python.exe query_news.py --kind diary --days 14
+venv32\Scripts\python.exe upload_joomla.py --kind diary --dry-run
+venv32\Scripts\python.exe upload_joomla.py --kind diary
+```
+
 ### 每日自動上稿（`news_daily.py`，排程用）
 
 ```powershell
-venv32\Scripts\python.exe news_daily.py             # 擷取最近 7 天 → 上傳 → 發 LINE 通知結果
-venv32\Scripts\python.exe news_daily.py --days 14   # 排程用的範圍
+venv32\Scripts\python.exe news_daily.py                      # 新聞稿、日誌各擷取最近 7 天 → 上傳 → 發 LINE 通知結果
+venv32\Scripts\python.exe news_daily.py --days 14            # 排程用的範圍
+venv32\Scripts\python.exe news_daily.py --kind diary         # 只跑日誌
 ```
 
-1. `query_news.py --days 7`：擷取最近 7 天的新聞稿（已下載的自動跳過）
-2. `upload_joomla.py`：官網沒有的建成草稿；官網已有同標題的只記 ID；**標題相似**（人工上稿時改過標題，相似度 ≥ 0.6 且建立日期在前後 30 天內）的列為**待確認**，不上傳
-3. **每次都**用 LINE 推播結果給 `.env` 的 `LINE_USER_ID`，沒有新文章也會通知「排程已執行」，才知道有跑；完整過程寫在 `news_daily.log`。發送前會先登入院內 Portal（一早還沒通過上網認證會連不到 LINE）
+對新聞稿、日誌依序：
+1. `query_news.py --kind K --days N`：擷取最近 N 天（已下載的自動跳過）
+2. `upload_joomla.py --kind K`：官網沒有的建成草稿；官網已有同標題的只記 ID；**標題相似**（人工上稿時改過標題，相似度 ≥ 0.6 且建立日期在前後 30 天內）的列為**待確認**，不上傳
 
-**處理待確認**（LINE 通知裡會附指令，也可以用 `menu.py` →「處理待確認的新聞稿」）：
+最後把兩邊結果合成**一則** LINE 通知（分【新聞稿】【日誌】兩段），**每次都發**，沒有新文章也會通知，才知道有跑；完整過程寫在 `news_daily.log`。發送前會先登入院內 Portal（一早還沒通過上網認證會連不到 LINE）。
+
+**處理待確認**（LINE 通知裡會附指令，也可以用 `menu.py` →「處理待確認的新聞稿／日誌」）：
 ```powershell
-venv32\Scripts\python.exe upload_joomla.py --resolve C9B8D5D8 new    # 不同篇：下次排程照常上傳
-venv32\Scripts\python.exe upload_joomla.py --resolve C9B8D5D8 4701   # 同一篇：記下官網文章 ID，不上傳
+venv32\Scripts\python.exe upload_joomla.py --resolve C9B8D5D8 new                  # 新聞稿，不同篇：下次排程照常上傳
+venv32\Scripts\python.exe upload_joomla.py --resolve C9B8D5D8 4701                 # 新聞稿，同一篇：記下官網文章 ID，不上傳
+venv32\Scripts\python.exe upload_joomla.py --kind diary --resolve 4259AE0F 4697    # 日誌要加 --kind diary
 ```
 
 **排程注意事項：**
@@ -532,7 +557,8 @@ venv32\Scripts\python.exe payslip\make_payslip_chart.py
 | `check_notes.py` | 列出 hmsign.nsf 所有 View（維護用） |
 | `inspect_news.py` | 列出 mddpdoc.nsf 的 View、Form 及第一筆欄位（維護用） |
 | `news_dxl.py` | 共用模組：依 DXL 順序解析新聞稿 Body，存圖片並產生 `layout.json`（`query_news.py` 用） |
-| `news_daily.py` | 新聞稿每日自動上稿：擷取 → 上傳 → LINE 通知，排程用（見「功能三」） |
+| `news_daily.py` | 新聞稿＋日誌自動上稿：擷取 → 上傳 → LINE 通知，排程用（見「功能三」） |
+| `joomla_kinds.py` | 共用設定：新聞稿／日誌各自的 Notes View、本機資料夾、Joomla 分類、圖片資料夾、別名、標題整理規則（`--kind` 用） |
 | `query_checkin.py` | 查詢指定日期區間的打卡紀錄 |
 | `store/inspect_store.py` | 列出 ContributingStore.nsf（特約商店）的 View、Form 及各 View 第一筆欄位（維護用） |
 | `store/notes_store.py` | 共用模組：讀取未作廢、未過期的特約商店清單 |

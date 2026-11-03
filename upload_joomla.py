@@ -1,7 +1,8 @@
 """
-Joomla 新聞稿上傳工具
-用法: python upload_joomla.py [--dry-run]
-      python upload_joomla.py --resolve <UNID前8碼> new|<Joomla文章ID>
+Joomla 新聞稿／日誌上傳工具
+用法: python upload_joomla.py [--kind news|diary] [--dry-run]
+      python upload_joomla.py [--kind news|diary] --resolve <UNID前8碼> new|<Joomla文章ID>
+--kind：news＝新聞稿（預設，output/、分類 8），diary＝醫院日誌（output_diary/、分類 23），設定見 joomla_kinds.py
 - 從 checklist.json 找出尚未上傳的文章（略過標了 joomla_skip、或待確認 joomla_review 的）
 - 先用標題查官網，已經有的（例如人工上稿過）只記下文章 ID，不重複上傳
 - 標題不同但很像官網近期文章的（人工上稿時改過標題），標成待確認 joomla_review，不上傳
@@ -15,18 +16,24 @@ import os, sys, json, base64, re, html, difflib, argparse, urllib3
 import requests
 from datetime import datetime
 from dotenv import load_dotenv
+import joomla_kinds
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 load_dotenv()
 
+# 先取出 --kind，下面的分類、資料夾、別名等設定都依它決定（完整參數在「參數」段解析）
+_kind_parser = argparse.ArgumentParser(add_help=False)
+_kind_parser.add_argument("--kind", choices=joomla_kinds.KINDS, default="news")
+KIND = joomla_kinds.get(_kind_parser.parse_known_args()[0].kind)
+
 JOOMLA_URL   = os.getenv("JOOMLA_URL", "").rstrip("/")
 JOOMLA_TOKEN = os.getenv("JOOMLA_TOKEN", "")
-CATEGORY_ID  = int(os.getenv("JOOMLA_CATEGORY_ID", "8"))
-MEDIA_FOLDER = os.getenv("JOOMLA_MEDIA_FOLDER", "images/news").strip("/")
-OUTPUT_DIR   = os.path.join(os.path.dirname(os.path.abspath(__file__)), "output")
-CHECKLIST    = os.path.join(OUTPUT_DIR, "checklist.json")
-SUMMARY      = os.path.join(OUTPUT_DIR, "last_upload.json")
+CATEGORY_ID  = KIND["category_id"]
+MEDIA_FOLDER = KIND["media_folder"]
+OUTPUT_DIR   = KIND["output_dir"]
+CHECKLIST    = KIND["checklist"]
+SUMMARY      = KIND["summary"]
 
 # 相似標題門檻（2026-10-12 用實際資料校正）：人工改過標題的同一篇約 0.83，
 # 無關文章多在 0.42 以下；但「○○節門診停診訊息」這類套版標題不同節日也有 0.69，所以再加日期條件
@@ -54,8 +61,12 @@ def save_checklist(data):
         json.dump(data, f, ensure_ascii=False, indent=2)
 
 
-# 人工上稿不放進內文的行：標題（另外比對）、Notes 表頭的「紀錄:」、文末的撰文者／報導
-SKIP_LINE = re.compile(r'^(紀錄[:：]|撰文者?[:：]|報\s*導[:：])')
+# 人工上稿不放進內文的行：標題（另外比對）、Notes 表頭的「紀錄:」、文末的撰文者／報導；
+# 日誌另有呈閱用的「恭請／敬呈 上人慈閱」「公共傳播室謹誌」與「2026/09/11花蓮慈濟醫院日誌」（其後的摘要段落要保留）
+SKIP_LINE = re.compile(r'^(紀錄[:：]|撰文者?[:：]|報\s*導[:：]'
+                       r'|(恭請|恭呈|敬呈)\s*上人慈閱$|\S*公共傳播室\s*謹誌$|\d{4}/\d{1,2}/\d{1,2}\s*花蓮慈濟醫院日誌$)')
+# 2026-11-03 從 15 篇日誌整理出的寫法：恭請／恭呈／敬呈（中間全形或半形空白不一）、
+# 公共傳播室謹誌／花蓮慈院公共傳播室　謹誌
 
 
 def layout_to_html(blocks, title, img_tags):
@@ -102,10 +113,12 @@ def text_to_html(content_txt):
 
 
 def clean_title(subject):
-    """Notes 標題 → 官網標題：去掉開頭的日期編號「17/」與結尾的作者「(曾定嘉)」，比照人工上稿的寫法"""
-    title = re.sub(r'^\d+/', '', subject.strip())
-    title = re.sub(r'\s*[(（][^()（）]*[)）]$', '', title)
-    return title.strip()
+    """Notes 標題 → 官網標題，比照人工上稿的寫法（規則見 joomla_kinds.py）：
+    新聞稿去掉開頭的日期編號「17/」與結尾的作者「(曾定嘉)」；日誌去掉開頭的「2026/10/19花蓮慈濟醫院日誌——」"""
+    title = subject.strip()
+    for pattern in KIND["title_strip"]:
+        title = re.sub(pattern, '', title).strip()
+    return title
 
 
 def fetch_recent_articles(limit=200):
@@ -199,10 +212,10 @@ def intro_image_value(url, adapter_path, attrs):
 
 
 def next_alias(pub_date_str):
-    """文章別名：news + 新聞稿日期 + 3 碼流水號，例如 news20261103001
-    日期用新聞稿日期，比照人工上稿（news20261005 是 10/06 上稿的 10/05 新聞稿）；
+    """文章別名：news（日誌為 log）+ 文件日期 + 3 碼流水號，例如 news20261103001、log20261031001
+    日期用 Notes 文件日期，比照人工上稿（news20261005 是 10/06 上稿的 10/05 新聞稿）；
     流水號查官網已用過的同日期別名往下編（Joomla 搜尋會比對別名），避免撞號"""
-    prefix = "news" + pub_date_str.replace("/", "")
+    prefix = KIND["alias"] + pub_date_str.replace("/", "")
     r = requests.get(f"{API_BASE}/content/articles", headers=HEADERS, timeout=30, verify=False,
                      params={"filter[search]": prefix, "page[limit]": 100})
     r.raise_for_status()
@@ -241,7 +254,8 @@ def create_article(title, html_body, pub_date_str, intro_image=""):
 
 
 # ── 參數 ───────────────────────────────────────────────
-parser = argparse.ArgumentParser(description="把 query_news.py 下載的新聞稿上傳成 Joomla 草稿")
+parser = argparse.ArgumentParser(description="把 query_news.py 下載的新聞稿／日誌上傳成 Joomla 草稿")
+parser.add_argument("--kind", choices=joomla_kinds.KINDS, default="news", help="news＝新聞稿（預設），diary＝醫院日誌")
 parser.add_argument("--dry-run", action="store_true", help="只查重、列出會做什麼，不上傳也不改 checklist")
 parser.add_argument("--resolve", nargs=2, metavar=("UNID前8碼", "new|文章ID"),
                     help="處理待確認文章：new＝確定是新文章，下次照常上傳；文章ID＝跟官網那篇是同一篇")
@@ -360,7 +374,7 @@ for unid, entry in pending:
         if similar:
             for aid, atitle, ratio in similar[:3]:
                 print(f"  官網有相似標題（{ratio}）: {aid} {atitle}")
-            print(f"  → 列為待確認，不上傳。處理方式: upload_joomla.py --resolve {brief['unid8']} new|<文章ID>")
+            print(f"  → 列為待確認，不上傳。處理方式: upload_joomla.py --kind {KIND['kind']} --resolve {brief['unid8']} new|<文章ID>")
             summary["review"].append({**brief, "candidates": [list(s) for s in similar[:3]]})
             if not DRY_RUN:
                 entry["joomla_review"] = {"candidates": [list(s) for s in similar[:3]], "flagged_at": NOW()}

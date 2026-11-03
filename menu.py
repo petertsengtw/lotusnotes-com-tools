@@ -70,9 +70,18 @@ MENU = [
         {"title": "覆核在職名單（試跑）", "desc": "匯入季度在職名單只產生報告（dry-run），不會真的撤銷",
          "script": "store/import_roster.py", "prompts": [("在職名單 CSV 路徑", None)]},
     ]),
-    ("新聞稿", [
+    ("新聞稿／日誌", [
         {"title": "擷取新聞稿", "desc": "從 Lotus Notes 下載新聞稿（含圖片）",
          "script": "query_news.py"},
+        {"title": "擷取日誌", "desc": "從 Lotus Notes「醫院日誌」下載（含圖片，存到 output_diary/）",
+         "script": "query_news.py", "args": ["--kind", "diary"]},
+        {"title": "上傳日誌到 Joomla（試跑）", "desc": "只查重、列出哪些日誌會上傳／待確認，不上傳",
+         "script": "upload_joomla.py", "args": ["--kind", "diary", "--dry-run"]},
+        {"title": "上傳日誌到 Joomla", "desc": "把尚未上傳的日誌建立成 Joomla 草稿文章（分類 23）",
+         "script": "upload_joomla.py", "args": ["--kind", "diary"]},
+        {"title": "處理待確認的日誌", "desc": "LINE 通知【日誌】段落裡標題相似、待確認的文章",
+         "script": "upload_joomla.py", "args": ["--kind", "diary"],
+         "prompts": [("UNID 前 8 碼（LINE 通知裡有）", "--resolve"), ("不同篇輸入 new／同一篇輸入官網文章 ID", None)]},
         {"title": "上傳新聞稿到 Joomla（試跑）", "desc": "只查重、列出哪些會上傳／待確認，不上傳",
          "script": "upload_joomla.py", "args": ["--dry-run"]},
         {"title": "上傳新聞稿到 Joomla", "desc": "把尚未上傳的新聞稿建立成 Joomla 草稿文章",
@@ -80,7 +89,7 @@ MENU = [
         {"title": "處理待確認的新聞稿", "desc": "LINE 通知裡標題相似、待確認的文章：判斷是不是同一篇",
          "script": "upload_joomla.py",
          "prompts": [("UNID 前 8 碼（LINE 通知裡有）", "--resolve"), ("不同篇輸入 new／同一篇輸入官網文章 ID", None)]},
-        {"title": "新聞稿每日自動上稿（手動跑一次）", "desc": "擷取最近 7 天 → 上傳 → 發 LINE 通知結果（排程跑的就是這支，需先關閉 Notes）",
+        {"title": "新聞稿＋日誌自動上稿（手動跑一次）", "desc": "新聞稿、日誌各擷取最近 7 天 → 上傳 → 發 LINE 通知結果（排程跑的就是這支，需先關閉 Notes）",
          "script": "news_daily.py"},
     ]),
     ("個人薪資條", [

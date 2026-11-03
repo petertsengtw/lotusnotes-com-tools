@@ -1,7 +1,8 @@
 """
-新聞稿查詢工具 - 含圖片擷取 + 重複下載偵測
-用法: python query_news.py              # 互動輸入起訖日期
-      python query_news.py --days 7     # 不詢問，抓最近 7 天（含今天），排程用
+新聞稿／日誌查詢工具 - 含圖片擷取 + 重複下載偵測
+用法: python query_news.py                         # 新聞稿，互動輸入起訖日期
+      python query_news.py --days 7                # 不詢問，抓最近 7 天（含今天），排程用
+      python query_news.py --kind diary --days 7   # 醫院日誌（存到 output_diary/）
 """
 import argparse
 import win32com.client
@@ -9,13 +10,20 @@ from datetime import datetime, timedelta
 from dotenv import load_dotenv
 import os, re, json
 import news_dxl
+import joomla_kinds
 
 load_dotenv()
 
+parser = argparse.ArgumentParser(description="從 Notes 擷取新聞稿／日誌的文字與圖片")
+parser.add_argument("--kind", choices=joomla_kinds.KINDS, default="news", help="news＝新聞稿（預設），diary＝醫院日誌")
+parser.add_argument("--days", type=int, help="不詢問日期，抓最近 N 天（含今天）")
+args = parser.parse_args()
+KIND = joomla_kinds.get(args.kind)
+
 SERVER     = "mdaapa/medicine/Tzuchi"
 DB_PATH    = r"OAuse\mddpdoc.nsf"
-OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "output")
-CHECKLIST  = os.path.join(OUTPUT_DIR, "checklist.json")
+OUTPUT_DIR = KIND["output_dir"]
+CHECKLIST  = KIND["checklist"]
 
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
@@ -39,10 +47,6 @@ def ask_date(prompt):
         except ValueError:
             print("  格式錯誤，請輸入 YYYY/MM/DD")
 
-parser = argparse.ArgumentParser(description="從 Notes 擷取新聞稿文字與圖片")
-parser.add_argument("--days", type=int, help="不詢問日期，抓最近 N 天（含今天）")
-args = parser.parse_args()
-
 if args.days:
     today     = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
     date_from = today - timedelta(days=args.days - 1)
@@ -62,7 +66,7 @@ exporter.OutputDOCTYPE = False
 
 checklist = load_checklist()
 
-view = db.GetView("新聞稿")
+view = db.GetView(KIND["view"])
 print(f"\n查詢期間：{date_from:%Y/%m/%d} ~ {date_to:%Y/%m/%d}")
 print("=" * 60)
 
@@ -87,7 +91,7 @@ total      = len(records)
 skip_count = 0
 new_count  = 0
 
-print(f"找到 {total} 筆新聞稿")
+print(f"找到 {total} 筆{KIND['label']}")
 
 # 先統計有幾篇已下載
 for dt, doc, subject in records:
