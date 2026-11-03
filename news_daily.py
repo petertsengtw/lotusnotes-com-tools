@@ -1,9 +1,9 @@
 """
 新聞稿每日自動上稿（排程用）
-用法: python news_daily.py [--days 7] [--always-notify]
+用法: python news_daily.py [--days 7]
 1. query_news.py --days N：從 Notes 擷取最近 N 天的新聞稿（已下載的自動跳過）
 2. upload_joomla.py：官網沒有的建成草稿；官網已有的只記 ID；標題相似的列為待確認
-3. 有新草稿、待確認、失敗或錯誤時，用 LINE 推播通知（沒事就不發，--always-notify 則每次都發）
+3. 每次都用 LINE 推播結果（沒有新文章也發，才知道排程有執行）
 執行過程完整寫入 news_daily.log
 注意：HCL Notes 用戶端開著時 Notes 會被鎖住，排程時間要避開有人使用這台電腦的時段
 """
@@ -87,7 +87,7 @@ def build_message(s):
     if older > 0:
         parts.append(f"\n另有 {older} 篇之前的待確認還沒處理")
     if not (s.get("error") or s["created"] or s["review"] or s["failed"]):
-        parts.append("\n今天沒有新的新聞稿需要上傳")
+        parts.append("\n✔️ 排程已執行，這次沒有新的新聞稿需要上傳")
     parts.append("\n詳細記錄：news_daily.log")
     return "\n".join(parts)
 
@@ -110,7 +110,6 @@ def notify(text):
 def main():
     parser = argparse.ArgumentParser(description="新聞稿每日自動上稿（排程用）")
     parser.add_argument("--days", type=int, default=7, help="擷取最近幾天的新聞稿（預設 7，含今天）")
-    parser.add_argument("--always-notify", action="store_true", help="沒有新文章也發 LINE 通知")
     args = parser.parse_args()
 
     log(f"===== 新聞稿每日自動上稿開始（最近 {args.days} 天）=====")
@@ -133,13 +132,8 @@ def main():
         summary = {"error": f"upload_joomla.py 沒有產生結果摘要（exit code {code}），請查看 news_daily.log",
                    "created": [], "existing": [], "review": [], "failed": [], "review_open": 0}
 
-    # 3. 通知
-    has_news  = summary.get("error") or summary["created"] or summary["review"] or summary["failed"]
-    notify_ok = True
-    if has_news or args.always_notify:
-        notify_ok = notify(build_message(summary))
-    else:
-        log("沒有新草稿、待確認或錯誤，不發 LINE 通知")
+    # 3. 通知：每次都發，沒有新文章也發，才知道排程有執行
+    notify_ok = notify(build_message(summary))
 
     log("===== 結束 =====")
     # 通知失敗也回傳非 0，工作排程器的「上次執行結果」才看得出來（之前通知失敗仍顯示成功，沒人發現）

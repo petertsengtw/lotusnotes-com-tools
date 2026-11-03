@@ -80,7 +80,7 @@ MENU = [
         {"title": "處理待確認的新聞稿", "desc": "LINE 通知裡標題相似、待確認的文章：判斷是不是同一篇",
          "script": "upload_joomla.py",
          "prompts": [("UNID 前 8 碼（LINE 通知裡有）", "--resolve"), ("不同篇輸入 new／同一篇輸入官網文章 ID", None)]},
-        {"title": "新聞稿每日自動上稿（手動跑一次）", "desc": "擷取最近 7 天 → 上傳 → 有結果就發 LINE（排程跑的就是這支，需先關閉 Notes）",
+        {"title": "新聞稿每日自動上稿（手動跑一次）", "desc": "擷取最近 7 天 → 上傳 → 發 LINE 通知結果（排程跑的就是這支，需先關閉 Notes）",
          "script": "news_daily.py"},
     ]),
     ("個人薪資條", [

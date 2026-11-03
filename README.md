@@ -59,9 +59,9 @@ flowchart TD
     SH --> U([官網草稿文章])
     U --> UV([後台人工審核發佈])
     S --> SJ[output/last_upload.json]
-    SJ --> SK{新草稿／待確認\n／失敗？}
-    SK -- 有 --> L
-    SK -- 沒有 --> SL([不通知\n只寫 news_daily.log])
+    SJ --> SK[每次都通知結果\n沒有新文章也發]
+    SK --> L
+    SJ --> SL([完整過程寫入\nnews_daily.log])
 
     %% 特約商店說明頁部署（join.html/qa.html/style.css 等靜態頁，平常不執行）
     V([手動執行\n平常不要跑]) --> W[deploy_store.py]
@@ -290,13 +290,13 @@ images/01news/2026/05/0513/BCE1730B/img_000.jpg
 ### 每日自動上稿（`news_daily.py`，排程用）
 
 ```powershell
-venv32\Scripts\python.exe news_daily.py                   # 擷取最近 7 天 → 上傳 → 有結果才發 LINE
-venv32\Scripts\python.exe news_daily.py --always-notify   # 沒有新文章也發 LINE（測試通知用）
+venv32\Scripts\python.exe news_daily.py             # 擷取最近 7 天 → 上傳 → 發 LINE 通知結果
+venv32\Scripts\python.exe news_daily.py --days 14   # 排程用的範圍
 ```
 
 1. `query_news.py --days 7`：擷取最近 7 天的新聞稿（已下載的自動跳過）
 2. `upload_joomla.py`：官網沒有的建成草稿；官網已有同標題的只記 ID；**標題相似**（人工上稿時改過標題，相似度 ≥ 0.6 且建立日期在前後 30 天內）的列為**待確認**，不上傳
-3. 有新草稿、待確認、失敗或錯誤時，LINE 推播給 `.env` 的 `LINE_USER_ID`；完整過程寫在 `news_daily.log`
+3. **每次都**用 LINE 推播結果給 `.env` 的 `LINE_USER_ID`，沒有新文章也會通知「排程已執行」，才知道有跑；完整過程寫在 `news_daily.log`。發送前會先登入院內 Portal（一早還沒通過上網認證會連不到 LINE）
 
 **處理待確認**（LINE 通知裡會附指令，也可以用 `menu.py` →「處理待確認的新聞稿」）：
 ```powershell
