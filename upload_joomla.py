@@ -198,9 +198,23 @@ def intro_image_value(url, adapter_path, attrs):
     return value
 
 
+def next_alias(pub_date_str):
+    """文章別名：news + 新聞稿日期 + 3 碼流水號，例如 news20261103001
+    日期用新聞稿日期，比照人工上稿（news20261005 是 10/06 上稿的 10/05 新聞稿）；
+    流水號查官網已用過的同日期別名往下編（Joomla 搜尋會比對別名），避免撞號"""
+    prefix = "news" + pub_date_str.replace("/", "")
+    r = requests.get(f"{API_BASE}/content/articles", headers=HEADERS, timeout=30, verify=False,
+                     params={"filter[search]": prefix, "page[limit]": 100})
+    r.raise_for_status()
+    used = [int(m.group(1)) for item in r.json().get("data", [])
+            if (m := re.fullmatch(re.escape(prefix) + r"(\d{3})", item["attributes"].get("alias", "")))]
+    return f"{prefix}{max(used, default=0) + 1:03d}"
+
+
 def create_article(title, html_body, pub_date_str, intro_image=""):
-    """在 Joomla 建立草稿文章，回傳文章 ID
+    """在 Joomla 建立草稿文章，回傳 (文章 ID, 別名)
     intro_image: 摘要圖片欄位值（第一張圖），沒有圖片就留空"""
+    alias = next_alias(pub_date_str)
     try:
         pub_dt = datetime.strptime(pub_date_str, "%Y/%m/%d")
         pub_up = pub_dt.strftime("%Y-%m-%d 08:00:00")
@@ -209,6 +223,7 @@ def create_article(title, html_body, pub_date_str, intro_image=""):
 
     payload = {
         "title":       title,
+        "alias":       alias,
         "articletext": html_body,
         "catid":       CATEGORY_ID,
         "state":       0,          # 草稿，手動審核後再發佈
@@ -222,7 +237,7 @@ def create_article(title, html_body, pub_date_str, intro_image=""):
     }
     r = requests.post(f"{API_BASE}/content/articles", headers=HEADERS, json=payload, timeout=30, verify=False)
     r.raise_for_status()
-    return r.json()["data"]["id"]
+    return r.json()["data"]["id"], alias
 
 
 # ── 參數 ───────────────────────────────────────────────
@@ -408,9 +423,10 @@ for unid, entry in pending:
 
     # ── 3. 建立草稿文章 ──────────────────────────────
     try:
-        article_id = create_article(title, html_body, entry["date"], intro_image)
-        print(f"  文章建立成功  Joomla ID={article_id}  （草稿）")
+        article_id, alias = create_article(title, html_body, entry["date"], intro_image)
+        print(f"  文章建立成功  Joomla ID={article_id}  別名={alias}  （草稿）")
         entry["joomla_id"]          = article_id
+        entry["joomla_alias"]       = alias
         entry["joomla_uploaded_at"] = NOW()
         save_checklist(checklist)
         summary["created"].append({**brief, "id": int(article_id)})

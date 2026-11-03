@@ -54,6 +54,7 @@
 | 圖片上傳 | Base64 編碼後 POST `/api/index.php/v1/media/files`，路徑規則 `{JOOMLA_MEDIA_FOLDER}/{年}/{月}/{月日}/{UNID前8碼}/img_NNN.ext`；送出時轉成 `local-images:/...`（`local-images` 根目錄即 `images/`，直接送 `images/...` 會存成 `images/images/...`，2026-10-12 實測後修正） |
 | 內文轉換 | 有 `layout.json` 時（`layout_to_html()`）：圖片照 Notes 原位放、同一段的圖片放同一個 `<p>`（`<img src="images/..." width height>` 相對路徑），緊接在圖片後的圖說合併成一個 `<p>`、行間 `<br />`；空行分段、去段首全形空白、`html.escape()`；略過標題、「紀錄:」、「撰文者：」、「報導：」行——以上都比照人工上稿的排版。沒有 `layout.json` 的舊下載才退回讀 `content.txt`、圖片附加於文末 |
 | 建立文章 | POST `/api/index.php/v1/content/articles`，固定 `state=0`（草稿）、`catid` 取自 `.env` 的 `JOOMLA_CATEGORY_ID`、`publish_up` 設為新聞稿日期當天 08:00（格式必須是 `Y-m-d H:i:s`，用 ISO 的 `T` 分隔會讓 Joomla 寫 DB 時回 500，2026-10-12 實測） |
+| 文章別名 | `next_alias()`：`news` + 新聞稿日期（YYYYMMDD）+ 3 碼流水號，例如 `news20261103001`。日期用新聞稿日期，比照人工上稿慣例；流水號用 `filter[search]`（Joomla 會比對別名）查官網同日期、符合 3 碼格式的別名，取最大值 +1。2026-11-03 起適用，之前自動建立的草稿（4714～4741）仍是 Joomla 自動產生的標題拼音 |
 | 摘要圖片 | 第一張圖設為文章的「摘要圖片」（`images.image_intro`），格式比照人工上稿：`完整網址#joomlaImage://local-images/路徑?width=寬&height=高`（寬高取自 Media API 上傳回應）；全文圖片留空。沒有圖片的文章不設 |
 | 完成標記 | 成功後把 `joomla_id`、`joomla_uploaded_at` 寫回 `checklist.json`，避免下次重複上傳 |
 | 失敗處理 | 任一張圖片上傳失敗、或建立文章失敗，都不寫入 `joomla_id`，下次執行整篇重試（圖片以 `override` 覆蓋，不會重複） |

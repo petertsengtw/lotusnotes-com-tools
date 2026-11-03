@@ -93,11 +93,18 @@ def build_message(s):
 
 
 def notify(text):
+    """發 LINE 通知，成功回傳 True
+    排程在一早執行時，這台電腦可能還沒通過院內 Portal 上網認證，連不到 api.line.me
+    （2026-10-19～11-02 三次都逾時），所以比照 auto_checkin.py 先登入 Portal 再發"""
+    from auto_checkin import portal_login   # 匯入時不會操作 Notes；Portal 登入過程記在 checkin.log
+    log("Portal 上網認證：" + ("成功／已登入" if portal_login() else "失敗，仍嘗試發送"))
     try:
         send_line(text)
         log("LINE 通知已送出")
+        return True
     except Exception as ex:
         log(f"LINE 通知失敗: {ex}")
+        return False
 
 
 def main():
@@ -127,14 +134,16 @@ def main():
                    "created": [], "existing": [], "review": [], "failed": [], "review_open": 0}
 
     # 3. 通知
-    has_news = summary.get("error") or summary["created"] or summary["review"] or summary["failed"]
+    has_news  = summary.get("error") or summary["created"] or summary["review"] or summary["failed"]
+    notify_ok = True
     if has_news or args.always_notify:
-        notify(build_message(summary))
+        notify_ok = notify(build_message(summary))
     else:
         log("沒有新草稿、待確認或錯誤，不發 LINE 通知")
 
     log("===== 結束 =====")
-    sys.exit(1 if summary.get("error") or summary["failed"] else 0)
+    # 通知失敗也回傳非 0，工作排程器的「上次執行結果」才看得出來（之前通知失敗仍顯示成功，沒人發現）
+    sys.exit(1 if summary.get("error") or summary["failed"] or not notify_ok else 0)
 
 
 if __name__ == "__main__":
