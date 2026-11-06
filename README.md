@@ -139,6 +139,8 @@ PORTAL_PASSWORD=你的密碼
 
 LINE_CHANNEL_TOKEN=你的channel_access_token
 LINE_USER_ID=你的line_user_id
+
+ANTHROPIC_API_KEY=你的Claude_API金鑰      # 英文 X 貼文草稿用（x_draft.py）
 ```
 
 > `.env` 已列入 `.gitignore`，不會被 git 追蹤。
@@ -334,6 +336,22 @@ venv32\Scripts\python.exe upload_joomla.py --kind diary --resolve 4259AE0F 4697 
 - 排程是「使用者登入時才執行」，週一 07:00 電腦沒開或沒登入就會跳過這週，下週的 14 天範圍會補抓
 - **HCL Notes 用戶端開著時會被鎖住而擷取失敗**（LINE 會通知「請關閉 HCL Notes 用戶端」），排程時間要避開有人用這台電腦的時段
 - 失敗的文章不會標記為已上傳，下次排程自動重試
+
+### 英文 X 貼文草稿（`x_draft.py`，見 `sdd7.md`，第一階段）
+
+把官網**已發佈**（state=1）、最近 14 天內的新聞稿，用 Claude（`claude-opus-5-5`）改寫成英文 X 貼文草稿。**目前只在本機產生草稿給人審閱，不推播、不發佈**（LINE 審核與發文是後續階段，在雲端執行）。
+
+```powershell
+venv32\Scripts\python.exe x_draft.py --dry-run          # 只列出會處理哪些文章，不呼叫 Claude
+venv32\Scripts\python.exe x_draft.py                    # 最近 14 天、最多 5 篇
+venv32\Scripts\python.exe x_draft.py --ids 4740 4741    # 指定官網文章（仍須已發佈）；--force 已有草稿也重產
+venv32\Scripts\python.exe -m unittest test_x_text -v    # 字數與網址檢查的單元測試
+```
+
+- 結果存在 `output_x/`（不進 git）：`drafts.json`（每篇草稿與 token 用量）、`review_時間.md`（給人看的審閱檔：英文全文、加權字數、需注意事項、不確定譯名、alt text、費用）、`x_daily.log`
+- 貼文**不附網址**；`x_text.py` 依 X 規則算加權字數（英數 1、中文 2、emoji 2、網址 23），正文預算 270（上限 280 − 餘裕 10），超過或含網址會帶著原因請 Claude 重寫一次
+- 人名、單位譯名照 `x_glossary.json`；表上沒有的，Claude 會列在「不確定譯名」。譯名表初版是程式先填的，`confirmed: false` 的待公共傳播室確認
+- 需要 `.env` 的 `ANTHROPIC_API_KEY`；費用每篇約 US$0.04～0.07（2026-11-06 實測 4 篇共 US$0.215）
 
 ---
 
@@ -558,7 +576,10 @@ venv32\Scripts\python.exe payslip\make_payslip_chart.py
 | `inspect_news.py` | 列出 mddpdoc.nsf 的 View、Form 及第一筆欄位（維護用） |
 | `news_dxl.py` | 共用模組：依 DXL 順序解析新聞稿 Body，存圖片並產生 `layout.json`（`query_news.py` 用） |
 | `news_daily.py` | 新聞稿＋日誌自動上稿：擷取 → 上傳 → LINE 通知，排程用（見「功能三」） |
-| `joomla_kinds.py` | 共用設定：新聞稿／日誌各自的 Notes View、本機資料夾、Joomla 分類、圖片資料夾、別名、標題整理規則（`--kind` 用） |
+| `joomla_kinds.py` | 共用設定：新聞稿／日誌各自的 Notes View、本機資料夾、Joomla 分類、圖片資料夾、別名、標題整理規則（`--kind` 用），以及內文略過規則 `SKIP_LINE` |
+| `x_draft.py` | 新聞稿 → 英文 X 貼文草稿（Claude），只存本機供審閱（見 `sdd7.md`） |
+| `x_text.py` | 共用模組：X 加權字數、網址偵測、組貼文全文（單元測試 `test_x_text.py`） |
+| `x_glossary.json` | 英文 X 貼文的譯名表 |
 | `query_checkin.py` | 查詢指定日期區間的打卡紀錄 |
 | `store/inspect_store.py` | 列出 ContributingStore.nsf（特約商店）的 View、Form 及各 View 第一筆欄位（維護用） |
 | `store/notes_store.py` | 共用模組：讀取未作廢、未過期的特約商店清單 |

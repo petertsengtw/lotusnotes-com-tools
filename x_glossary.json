@@ -1,0 +1,13 @@
+{
+  "說明": "英文 X 貼文的譯名表（sdd7.md §4.3）。x_draft.py 會整份放進給 Claude 的系統提示，Claude 必須照這裡的英文寫；表上沒有的人名、單位，Claude 會列在「不確定譯名」讓審核者確認。zh 可以放多個寫法；confirmed=false 表示是程式初版先填的，尚待公共傳播室確認。",
+  "terms": [
+    {"zh": ["花蓮慈濟醫院", "花蓮慈院", "佛教慈濟醫療財團法人花蓮慈濟醫院"], "en": "Hualien Tzu Chi Hospital", "confirmed": false},
+    {"zh": ["佛教慈濟醫療財團法人", "慈濟醫療財團法人"], "en": "Buddhist Tzu Chi Medical Foundation", "confirmed": false},
+    {"zh": ["慈濟", "慈濟基金會"], "en": "Tzu Chi", "confirmed": false},
+    {"zh": ["證嚴上人", "上人"], "en": "Dharma Master Cheng Yen", "confirmed": false},
+    {"zh": ["慈濟大學"], "en": "Tzu Chi University", "confirmed": false},
+    {"zh": ["林欣榮"], "en": "Dr. Shinn-Zong Lin", "note": "職稱：院長 Superintendent", "confirmed": false},
+    {"zh": ["花蓮"], "en": "Hualien", "confirmed": false},
+    {"zh": ["衛生福利部", "衛福部"], "en": "Ministry of Health and Welfare", "confirmed": false}
+  ]
+}

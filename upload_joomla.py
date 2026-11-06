@@ -61,12 +61,8 @@ def save_checklist(data):
         json.dump(data, f, ensure_ascii=False, indent=2)
 
 
-# 人工上稿不放進內文的行：標題（另外比對）、Notes 表頭的「紀錄:」、文末的撰文者／報導；
-# 日誌另有呈閱用的「恭請／敬呈 上人慈閱」「公共傳播室謹誌」與「2026/09/11花蓮慈濟醫院日誌」（其後的摘要段落要保留）
-SKIP_LINE = re.compile(r'^(紀錄[:：]|撰文者?[:：]|報\s*導[:：]'
-                       r'|(恭請|恭呈|敬呈)\s*上人慈閱$|\S*公共傳播室\s*謹誌$|\d{4}/\d{1,2}/\d{1,2}\s*花蓮慈濟醫院日誌$)')
-# 2026-11-03 從 15 篇日誌整理出的寫法：恭請／恭呈／敬呈（中間全形或半形空白不一）、
-# 公共傳播室謹誌／花蓮慈院公共傳播室　謹誌
+# 人工上稿不放進內文的行（規則在 joomla_kinds.py，x_draft.py 也共用）
+SKIP_LINE = joomla_kinds.SKIP_LINE
 
 
 def layout_to_html(blocks, title, img_tags):
