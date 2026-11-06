@@ -350,7 +350,7 @@ output_x/         ← 本機紀錄（x_daily.log、Claude 回應的 token 用量
 |---|---|---|
 | 1 | 本機產生草稿：`x_text.py`（加權字數、網址偵測，13 項單元測試）、`x_draft.py`、`x_glossary.json`；草稿存 `output_x/drafts.json`，另產生審閱檔 `output_x/review_時間.md`。不推播、不發佈 | **完成（2026-11-06）** |
 | 2 | Cloud Functions：`admin_put_x_draft`、`admin_list_x_posts`、`x_line_webhook`（LINE 審核流程），發文先用測試模式（`x_publisher.py` 不連 X，回傳 `TEST-` 假貼文 ID）；`x_draft.py` 送雲端、處理重寫與官網下架；`news_daily.py` 週報加【英文 X 貼文】段 | **完成（2026-11-06，已部署並在 LINE 實測通過）** |
-| 3 | 接上 X API：`x_publisher.py` 正式模式（OAuth 1.0a）、圖片上傳與 alt text、圖片失敗改問「不附圖發佈」、`admin_x_whoami` | **程式完成、測試通過（2026-11-06），待申請 X 開發者帳號與金鑰後部署**；負責人決定第一篇直接發在醫院帳號 |
+| 3 | 接上 X API：`x_publisher.py` 正式模式（OAuth 1.0a）、圖片上傳與 alt text、圖片失敗改問「不附圖發佈」、`admin_x_whoami` | **程式完成並已部署（2026-11-06），仍為測試模式**。金鑰已設定，但 `--whoami` 顯示屬於個人帳號 @petertsengtw、不是醫院帳號；開發者帳號尚未儲值。下一步待負責人決定：先用個人帳號實測、或改取得醫院帳號的金鑰 |
 
 **第一階段實作與 §4 的差異**
 - 草稿先存本機 `output_x/drafts.json`（第二階段改成送到 Firestore `xPosts`），已有草稿的文章不重複產生（`--force` 才重產）。

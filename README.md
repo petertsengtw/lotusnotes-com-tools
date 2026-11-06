@@ -349,19 +349,28 @@ venv32\Scripts\python.exe x_draft.py --local-only       # 只在本機產生草�
 venv32\Scripts\python.exe x_draft.py --status           # 雲端所有草稿與狀態
 venv32\Scripts\python.exe x_draft.py --repush 4740      # 重新推播某篇的審核訊息
 venv32\Scripts\python.exe x_draft.py --delete-test 4740 # 刪除雲端測試資料（真的發到 X 的不能刪）
+venv32\Scripts\python.exe x_draft.py --whoami           # 雲端的 X 金鑰屬於哪個帳號、目前是測試或正式模式（不發文）
 venv32\Scripts\python.exe -m unittest test_x_text -v    # 字數與網址檢查的單元測試
 ```
+
+**目前狀態（2026-11-06）**：
+- ✅ 第一、二階段完成：Claude 產生草稿、LINE 審核（【發佈】→【確定發佈】、修改、退件、重寫、清單）已部署並實測；每週排程已啟用（`.env` 的 `X_DRAFT_ENABLED=1`），下週一起草稿會推到 LINE。
+- ✅ 第三階段程式完成並部署（`x_line_webhook`、`admin_x_whoami`），四組 X 金鑰已設成 secret。
+- ⚠️ **仍是測試模式**（`X_POST_MODE` 未設 `live`），按【確定發佈】不會真的發到 X。
+- ⚠️ `--whoami` 顯示目前的金鑰屬於**個人帳號 @petertsengtw，不是醫院帳號**（開發者帳號是用個人帳號申請的，後台產生的 Access Token 代表申請者本人）。
+- ⚠️ X 開發者帳號**還沒儲值**，正式發文前一定要先在 Developer Console 儲值。
+- 待決定：① 先用 @petertsengtw 當測試帳號實際發一篇，再換醫院帳號；② 用醫院帳號重新申請開發者帳號並重設金鑰；③ 沿用現在的 App，讓醫院帳號授權取得專屬 Access Token（需寫一次性授權程式）。點數跟著開發者帳號走，選 ② 的話現在這個帳號不用儲值。
 
 **LINE 上的操作**（只接受 `ADMIN_NOTIFY_LINE_USER_ID` 本人）：按鈕【發佈】【退件】；文字 `OK N`（等同【發佈】）、`修改 N：英文全文`、`重寫 N：指示`、`退件 N：原因`、`清單`。【確定發佈】的確認碼 10 分鐘有效、只能用一次；修改後舊版本的按鈕全部失效；草稿 7 天沒處理會過期；每天最多發 5 篇（`X_MAX_POSTS_PER_DAY`）。
 
 **每週排程**：`.env` 設 `X_DRAFT_ENABLED=1` 後，`news_daily.py` 在新聞稿、日誌上傳完會執行 `x_draft.py`，週報多一段【英文 X 貼文】（新草稿、重寫、待審數量）；`x_draft.py` 失敗不影響上稿與通知。
 
 **雲端部署**（`firebase/functions/`：`x_review.py`、`x_posts.py`、`x_line.py`、`x_publisher.py`、`x_text.py`，測試 `tests/test_x_posts.py`）：
-1. LINE Developers → 通知 bot 的 channel → Basic settings 複製 **Channel secret**，設成 secret：`npx firebase-tools functions:secrets:set NOTIFY_LINE_CHANNEL_SECRET`（`ADMIN_NOTIFY_LINE_TOKEN`／`ADMIN_NOTIFY_LINE_USER_ID` 沿用新申請提醒已設定的）
-2. `npx firebase-tools deploy --only functions:admin_put_x_draft,functions:admin_list_x_posts,functions:x_line_webhook`
-3. LINE Developers → Messaging API：Webhook URL 設成 `https://us-central1-hlwelfare.cloudfunctions.net/x_line_webhook`、按 Verify、打開 Use webhook；LINE Official Account Manager 關閉這個 bot 的「自動回應訊息」
-4. **接上 X（第三階段）**：在醫院 X 帳號登入狀態下申請開發者帳號、建立 App（權限 Read and write），把四組金鑰設成 secret：`X_API_KEY`、`X_API_SECRET`、`X_ACCESS_TOKEN`、`X_ACCESS_TOKEN_SECRET`；`firebase/functions/.env` 加 `X_POST_MODE=live`，部署 `x_line_webhook,admin_x_whoami`；再用 `x_draft.py --whoami` 確認帳號與模式（不發文）
-5. 部署請固定用 `npx firebase-tools@15.30.2`（15.35.0 在分析程式碼階段會失敗）
+1. LINE Developers → 通知 bot（**Agent_Peter**，`@572nyqav`，Provider tzuchi_CheckIn）→ Basic settings 複製 **Channel secret**，設成 secret：`npx firebase-tools@15.30.2 functions:secrets:set NOTIFY_LINE_CHANNEL_SECRET`（`ADMIN_NOTIFY_LINE_TOKEN`／`ADMIN_NOTIFY_LINE_USER_ID` 沿用新申請提醒已設定的）
+2. `npx firebase-tools@15.30.2 deploy --only functions:admin_put_x_draft,functions:admin_list_x_posts,functions:x_line_webhook,functions:admin_x_whoami`
+3. LINE Developers → Messaging API：Webhook URL 設成 `https://us-central1-hlwelfare.cloudfunctions.net/x_line_webhook`、按 Verify、**另外打開 Use webhook**（Verify 成功不代表已啟用）；LINE Official Account Manager → 回應設定：改成 Bot 模式、**關閉「自動回應訊息」**（沒關會一直回罐頭訊息）
+4. **接上 X**：在要發文的 X 帳號登入狀態下申請開發者帳號、建立 App。User authentication settings：權限 **Read and write**、Type of App 選 Web App／Automated App or Bot、Callback URI 與 Website 填官網 `https://hlm.tzuchi.com.tw/home`（用不到但必填）。到 Keys and tokens 取 **OAuth 1.0 Keys** 的四組（Bearer Token、OAuth 2.0 Client ID／Secret 都用不到），設成 secret：`X_API_KEY`（API Key）、`X_API_SECRET`（API Key Secret）、`X_ACCESS_TOKEN`、`X_ACCESS_TOKEN_SECRET`。權限要**先**設成 Read and write **再**產生 Access Token；按過 Regenerate 的要重設 secret 並重新部署。部署後用 `x_draft.py --whoami` 確認帳號，無誤再在 `firebase/functions/.env` 加 `X_POST_MODE=live`、重新部署 `x_line_webhook`；正式發文前要先在 Developer Console 儲值
+5. 部署請固定用 `npx firebase-tools@15.30.2`：15.35.0 在分析程式碼階段會失敗（`fetch failed`）；偶爾會卡在「Running on http://127.0.0.1:8081」，超過 1 分鐘就 Ctrl+C 重跑。app 內的終端機看不到 `%APPDATA%\npm`，不能直接用 `firebase` 指令
 
 - 結果存在 `output_x/`（不進 git）：`drafts.json`（每篇草稿與 token 用量）、`review_時間.md`（給人看的審閱檔：英文全文、加權字數、需注意事項、不確定譯名、alt text、費用）、`x_daily.log`
 - 貼文**不附網址**；`x_text.py` 依 X 規則算加權字數（英數 1、中文 2、emoji 2、網址 23），正文預算 270（上限 280 − 餘裕 10），超過或含網址會帶著原因請 Claude 重寫一次
