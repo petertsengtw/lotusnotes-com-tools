@@ -339,7 +339,7 @@ venv32\Scripts\python.exe upload_joomla.py --kind diary --resolve 4259AE0F 4697 
 
 ### 英文 X 貼文（`x_draft.py`＋雲端 LINE 審核，見 `sdd7.md`）
 
-把官網**已發佈**（state=1）、最近 14 天內的新聞稿，用 Claude（`claude-opus-5-5`）改寫成英文 X 貼文草稿，送到雲端（`admin_put_x_draft`），由**通知 bot** 推播到 LINE 審核：按【發佈】→ 再按【確定發佈】才發文。**本機程式沒有發文功能，也不持有 X 憑證。** 目前雲端發文是**測試模式**（不連 X，回傳假貼文 ID），第三階段才接上 X API。
+把官網**已發佈**（state=1）、最近 14 天內的新聞稿，用 Claude（`claude-opus-5-5`）改寫成英文 X 貼文草稿，送到雲端（`admin_put_x_draft`），由**通知 bot** 推播到 LINE 審核：按【發佈】→ 再按【確定發佈】才發文。**本機程式沒有發文功能，也不持有 X 憑證。** 雲端發文預設是**測試模式**（不連 X，回傳假貼文 ID）；`X_POST_MODE=live` 才真的發文（見下方部署第 4 步）。
 
 ```powershell
 venv32\Scripts\python.exe x_draft.py --dry-run          # 只列出會處理哪些文章，不呼叫 Claude、不送雲端
@@ -360,6 +360,8 @@ venv32\Scripts\python.exe -m unittest test_x_text -v    # 字數與網址檢查�
 1. LINE Developers → 通知 bot 的 channel → Basic settings 複製 **Channel secret**，設成 secret：`npx firebase-tools functions:secrets:set NOTIFY_LINE_CHANNEL_SECRET`（`ADMIN_NOTIFY_LINE_TOKEN`／`ADMIN_NOTIFY_LINE_USER_ID` 沿用新申請提醒已設定的）
 2. `npx firebase-tools deploy --only functions:admin_put_x_draft,functions:admin_list_x_posts,functions:x_line_webhook`
 3. LINE Developers → Messaging API：Webhook URL 設成 `https://us-central1-hlwelfare.cloudfunctions.net/x_line_webhook`、按 Verify、打開 Use webhook；LINE Official Account Manager 關閉這個 bot 的「自動回應訊息」
+4. **接上 X（第三階段）**：在醫院 X 帳號登入狀態下申請開發者帳號、建立 App（權限 Read and write），把四組金鑰設成 secret：`X_API_KEY`、`X_API_SECRET`、`X_ACCESS_TOKEN`、`X_ACCESS_TOKEN_SECRET`；`firebase/functions/.env` 加 `X_POST_MODE=live`，部署 `x_line_webhook,admin_x_whoami`；再用 `x_draft.py --whoami` 確認帳號與模式（不發文）
+5. 部署請固定用 `npx firebase-tools@15.30.2`（15.35.0 在分析程式碼階段會失敗）
 
 - 結果存在 `output_x/`（不進 git）：`drafts.json`（每篇草稿與 token 用量）、`review_時間.md`（給人看的審閱檔：英文全文、加權字數、需注意事項、不確定譯名、alt text、費用）、`x_daily.log`
 - 貼文**不附網址**；`x_text.py` 依 X 規則算加權字數（英數 1、中文 2、emoji 2、網址 23），正文預算 270（上限 280 − 餘裕 10），超過或含網址會帶著原因請 Claude 重寫一次

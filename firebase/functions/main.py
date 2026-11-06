@@ -19,7 +19,8 @@ Cloud Functions（2nd gen, Python）進入點。sdd3.md §5 存取控制的後�
   line_webhook                公開，但需驗證 LINE 簽章，店家 LINE 官方帳號 webhook（sdd5.md §4.7）
   admin_put_x_draft          admin-only，本機 x_draft.py 送英文 X 貼文草稿（sdd7.md §4.7）
   admin_list_x_posts         admin-only，本機 x_draft.py 查草稿狀態、重寫佇列
-  x_line_webhook             公開，但需驗證 LINE 簽章，管理者通知 bot 的 webhook：審核英文 X 貼文（sdd7.md §4.5）
+  x_line_webhook             公開，但需驗證 LINE 簽章，管理者通知 bot 的 webhook：審核英文 X 貼文、發文（sdd7.md §4.5）
+  admin_x_whoami             admin-only，確認 X 憑證屬於哪個帳號（不發文）
 
 安全模型（見 sdd3.md §5 實作計畫「架構總覽」）：
 - 這裡是唯一會碰 Firestore／Storage 的地方，前端/本機都不直接用相關 SDK。
@@ -43,6 +44,7 @@ import merchant_binding
 import rate_limit
 import storage_utils
 import x_posts
+import x_publisher
 from admin_auth import is_authorized
 from codes import check_and_consume_code, generate_and_activate_code
 from line_auth import LineVerifyError, verify_line_id_token
@@ -613,7 +615,20 @@ def admin_list_x_posts(req: https_fn.Request) -> https_fn.Response:
     return _json_response({"ok": True, "posts": posts, "webhook": store.webhook_info()})
 
 
-@https_fn.on_request(secrets=["NOTIFY_LINE_CHANNEL_SECRET"] + _NOTIFY_SECRETS)
+# X 發文憑證（OAuth 1.0a 使用者情境，醫院帳號產生），只有 x_line_webhook 與 admin_x_whoami 拿得到
+_X_SECRETS = ["X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_TOKEN_SECRET"]
+
+
+@https_fn.on_request(secrets=["ADMIN_SHARED_SECRET"] + _X_SECRETS)
+def admin_x_whoami(req: https_fn.Request) -> https_fn.Response:
+    """確認 X 憑證屬於哪個帳號（不發文）；也回傳目前的 X_POST_MODE"""
+    if not is_authorized(req.headers):
+        return _json_response({"ok": False, "error": "unauthorized"}, 401)
+    result = x_publisher.whoami()
+    return _json_response({**result, "mode": x_publisher.mode()}, 200 if result.get("ok") else 400)
+
+
+@https_fn.on_request(secrets=["NOTIFY_LINE_CHANNEL_SECRET"] + _NOTIFY_SECRETS + _X_SECRETS)
 def x_line_webhook(req: https_fn.Request) -> https_fn.Response:
     """管理者通知 bot 的 webhook（sdd7.md §4.5）：審核英文 X 貼文的按鈕與文字指令。
     簽章用通知 bot 的 Channel Secret 驗證；只處理 ADMIN_NOTIFY_LINE_USER_ID 本人的事件。

@@ -131,11 +131,13 @@ def _check_publishable(doc: dict, version: int, now: float) -> None:
         raise ReviewError("不能發佈：" + "；".join(problems) + f"。請用「修改 {no}：全文」修正")
 
 
-def start_publish(doc: dict, version: int, code: str, now: float, by: str) -> dict:
-    """按【發佈】：只產生一次性確認碼，不發文"""
+def start_publish(doc: dict, version: int, code: str, now: float, by: str, no_image: bool = False) -> dict:
+    """按【發佈】：只產生一次性確認碼，不發文。no_image：圖片上傳失敗後，審核者選擇不附圖發佈
+    （記在雲端的確認碼裡，不從按鈕資料判斷）"""
     _check_publishable(doc, version, now)
-    doc["confirm"] = {"code": code, "version": version, "expiresAt": now + CONFIRM_SECONDS, "used": False}
-    _log(doc, now, "start_publish", by)
+    doc["confirm"] = {"code": code, "version": version, "expiresAt": now + CONFIRM_SECONDS, "used": False,
+                      "noImage": bool(no_image)}
+    _log(doc, now, "start_publish", by, "不附圖" if no_image else "")
     return doc
 
 
@@ -167,8 +169,13 @@ def finish_post(doc: dict, result: dict, now: float, by: str) -> dict:
     """發文結果寫回。result: {"ok": bool, "tweetId", "tweetUrl", "test": bool, "error"}"""
     if result.get("ok"):
         doc.update(status="posted", tweetId=result.get("tweetId", ""), tweetUrl=result.get("tweetUrl", ""),
-                   postedAt=now, postedDate=today(now), postedBy=by, testPost=bool(result.get("test")))
+                   postedAt=now, postedDate=today(now), postedBy=by, testPost=bool(result.get("test")),
+                   altFailed=result.get("altFailed", ""))
         _log(doc, now, "posted", by, "測試模式" if result.get("test") else result.get("tweetId", ""))
+    elif result.get("imageFailed"):
+        # 圖片階段就失敗，還沒發文：回到待審，由審核者決定要不要不附圖發佈
+        doc.update(status="pending", confirm=None, imageError=result.get("error", ""))
+        _log(doc, now, "image_failed", by, result.get("error", ""))
     else:
         doc.update(status="post_failed", postError=result.get("error", ""))
         _log(doc, now, "post_failed", by, result.get("error", ""))
@@ -303,14 +310,21 @@ def review_message(doc: dict) -> dict:
 
 def confirm_message(doc: dict, code: str) -> dict:
     no, v = doc["shortNo"], doc["currentVersion"]
+    no_image = bool((doc.get("confirm") or {}).get("noImage"))
+    if no_image:
+        text = f"#{no} 圖片上傳失敗，要改成不附圖發佈嗎？發出後無法收回。（10 分鐘內有效）"
+        label = "不附圖發佈"
+    else:
+        text = f"確定要把 #{no}（v{v}）發佈到醫院 X 帳號嗎？發出後無法收回。（10 分鐘內有效）"
+        label = "確定發佈"
     return {
         "type": "template",
-        "altText": f"確定要把 #{no} 發佈到醫院 X 帳號嗎？",
+        "altText": text[:400],
         "template": {
             "type": "confirm",
-            "text": f"確定要把 #{no}（v{v}）發佈到醫院 X 帳號嗎？發出後無法收回。（10 分鐘內有效）",
+            "text": text[:240],
             "actions": [
-                {"type": "postback", "label": "確定發佈", "displayText": f"確定發佈 #{no}",
+                {"type": "postback", "label": label, "displayText": f"{label} #{no}",
                  "data": encode_postback("confirm", doc["joomlaId"], v, code)},
                 {"type": "postback", "label": "取消", "displayText": "取消",
                  "data": encode_postback("cancel", doc["joomlaId"], v, code)},

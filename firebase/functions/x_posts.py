@@ -235,15 +235,23 @@ def _handle_postback(store, pb: dict, now: float, user: str, reply, publish) -> 
             raise ReviewError(f"今天已發佈 {posted_today} 篇，達到上限 {max_posts_per_day()} 篇，草稿保留，明天再發")
         doc = store.mutate(jid, lambda d: x_review.confirm_publish(d, v, code, now, user))
         version = x_review.current(doc)
+        image_url = "" if doc["confirm"].get("noImage") else doc.get("imageUrl", "")
         try:
-            result = publish(x_review.full_text(version), doc.get("imageUrl", ""), version.get("altText", ""))
+            result = publish(x_review.full_text(version), image_url, version.get("altText", ""))
         except Exception as e:          # 不確定有沒有發出去：記成失敗，請人到 X 確認，不自動重試
             result = {"ok": False, "error": f"{type(e).__name__}: {e}"}
         doc = store.mutate(jid, lambda d: x_review.finish_post(d, result, now, user))
         if result.get("ok") and result.get("test"):
             reply(f"✅（測試模式，沒有真的發到 X）#{no} 已模擬發佈，假貼文 ID {result.get('tweetId')}")
         elif result.get("ok"):
-            reply(f"✅ #{no} 已發佈\n{result.get('tweetUrl', '')}")
+            note = f"\n（附圖的替代文字沒有設定成功：{result['altFailed']}）" if result.get("altFailed") else ""
+            reply(f"✅ #{no} 已發佈到 X\n{result.get('tweetUrl', '')}{note}")
+        elif result.get("imageFailed"):
+            # 還沒發文；產生「不附圖發佈」的新確認碼，由審核者決定（不自動降級）
+            new_code = secrets.token_urlsafe(9)
+            doc = store.mutate(jid, lambda d: x_review.start_publish(d, d["currentVersion"], new_code, now, user,
+                                                                     no_image=True))
+            reply(f"⚠️ #{no} 還沒發佈：{result.get('error', '')}", x_review.confirm_message(doc, new_code))
         else:
             reply(f"❌ #{no} 發佈失敗：{result.get('error', '')}\n請先到 X 確認是否其實已經發出；"
                   f"確定沒有再按原訊息的【發佈】重試（一樣要再確認一次）")

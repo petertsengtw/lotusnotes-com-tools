@@ -350,7 +350,7 @@ output_x/         ← 本機紀錄（x_daily.log、Claude 回應的 token 用量
 |---|---|---|
 | 1 | 本機產生草稿：`x_text.py`（加權字數、網址偵測，13 項單元測試）、`x_draft.py`、`x_glossary.json`；草稿存 `output_x/drafts.json`，另產生審閱檔 `output_x/review_時間.md`。不推播、不發佈 | **完成（2026-11-06）** |
 | 2 | Cloud Functions：`admin_put_x_draft`、`admin_list_x_posts`、`x_line_webhook`（LINE 審核流程），發文先用測試模式（`x_publisher.py` 不連 X，回傳 `TEST-` 假貼文 ID）；`x_draft.py` 送雲端、處理重寫與官網下架；`news_daily.py` 週報加【英文 X 貼文】段 | **完成（2026-11-06，已部署並在 LINE 實測通過）** |
-| 3 | 接上 X API：先測試帳號，再換醫院正式帳號 | 未開始 |
+| 3 | 接上 X API：`x_publisher.py` 正式模式（OAuth 1.0a）、圖片上傳與 alt text、圖片失敗改問「不附圖發佈」、`admin_x_whoami` | **程式完成、測試通過（2026-11-06），待申請 X 開發者帳號與金鑰後部署**；負責人決定第一篇直接發在醫院帳號 |
 
 **第一階段實作與 §4 的差異**
 - 草稿先存本機 `output_x/drafts.json`（第二階段改成送到 Firestore `xPosts`），已有草稿的文章不重複產生（`--force` 才重產）。
@@ -388,3 +388,13 @@ output_x/         ← 本機紀錄（x_daily.log、Claude 回應的 token 用量
 - 問題：按鈕一開始完全沒反應。原因是 secret `ADMIN_NOTIFY_LINE_USER_ID` 的值結尾帶空白／換行——LINE 推播會容忍，所以審核訊息推得出來，但 webhook 比對使用者 ID 不相等，被當成陌生人略過。改成比對前先 `strip()`（`ADMIN_NOTIFY_LINE_TOKEN`、`NOTIFY_LINE_CHANNEL_SECRET` 一併處理）。
 - 實測 4 篇（4740、4741、4739、4722，沿用第一階段草稿）：#1【發佈】→【確定發佈】成功（測試模式）；#2「修改 2：…」產生 v2；#4【發佈】→【取消】回到待審；#3 退件並記錄原因；「清單」正常。測試後用 `--delete-test` 刪除雲端資料。
 - 排程尚未啟用（`.env` 沒有 `X_DRAFT_ENABLED=1`）。
+
+**第三階段實作（2026-11-06）**
+- **驗證方式定案：OAuth 1.0a 使用者情境。** 在醫院 X 帳號登入狀態下申請開發者帳號、建立 App，後台產生的四組金鑰（API Key／Secret、Access Token／Secret）就代表醫院帳號，不會過期，直接放 Cloud Functions secret（`X_API_KEY`、`X_API_SECRET`、`X_ACCESS_TOKEN`、`X_ACCESS_TOKEN_SECRET`）。不用 OAuth 2.0：官方範例用的 OAuth 2.0 權杖約 2 小時過期，雲端要保存並輪替 refresh token，徒增複雜度。
+- 端點：圖片 `POST upload.x.com/1.1/media/upload.json`（取 `media_id_string`）→ alt text `POST api.x.com/2/media/metadata` → 發文 `POST api.x.com/2/tweets`（`media.media_ids`）。依 X 官方 GitHub 範例（xdevplatform/samples）與 docs.x.com 的端點說明；docs.x.com 從院內網路連不上，實際行為以第一次正式發文為準。
+- `X_POST_MODE`（`firebase/functions/.env`）：預設 `test`；設 `live` 並重新部署 `x_line_webhook` 才會真的發文。
+- 圖片讀取或上傳失敗：**不發文**，狀態回到待審，回覆原因並附【不附圖發佈】【取消】確認（「不附圖」記在雲端確認碼裡，不從按鈕資料判斷）。alt text 設定失敗不擋發文，只在回覆中註明。
+- 逾時：只記 `post_failed`、請人到 X 確認，不自動重試；X 回報重複內容同樣記失敗。
+- `admin_x_whoami`＋`x_draft.py --whoami`：不發文，確認憑證屬於哪個帳號與目前模式；正式啟用前必跑。
+- 測試 `tests/test_x_publisher.py` 13 項（假的 HTTP，不連 X）；雲端測試合計 119 項。
+- 費用：依第三方整理（2026 年 X 改為預付點數、按次計費），一般貼文每則約 US$0.015、含連結約 US$0.20，未從 X 官方確認；需先在 X Developer Console 儲值。

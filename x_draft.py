@@ -413,6 +413,7 @@ def main():
     parser.add_argument("--status", action="store_true", help="列出雲端所有草稿與狀態")
     parser.add_argument("--repush", metavar="ID", help="重新推播某篇（官網文章 ID）的 LINE 審核訊息")
     parser.add_argument("--delete-test", metavar="ID", help="刪除雲端某篇的測試資料")
+    parser.add_argument("--whoami", action="store_true", help="確認雲端的 X 憑證屬於哪個帳號、目前是測試或正式模式（不發文）")
     args = parser.parse_args()
     os.makedirs(OUT_DIR, exist_ok=True)
 
@@ -422,6 +423,18 @@ def main():
         return 1
 
     # 管理用的單一動作
+    if args.whoami:
+        r = requests.get(f"{CLOUD_URL}/admin_x_whoami", headers=CLOUD_HEADERS, timeout=60, verify=False)
+        try:
+            d = r.json()
+        except ValueError:
+            d = {"ok": False, "error": f"HTTP {r.status_code}"}
+        mode = {"live": "正式（會真的發到 X）", "test": "測試（不會發到 X）"}.get(d.get("mode"), d.get("mode"))
+        if d.get("ok"):
+            print(f"X 憑證屬於：@{d['username']}（{d['name']}）｜發文模式：{mode}")
+            return 0
+        print(f"X 憑證檢查失敗：{d.get('error')}｜發文模式：{mode}")
+        return 1
     if args.status:
         posts, hook = cloud_list(with_webhook=True)
         print_status(posts)
