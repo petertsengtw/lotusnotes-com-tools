@@ -349,7 +349,7 @@ output_x/         ← 本機紀錄（x_daily.log、Claude 回應的 token 用量
 | 階段 | 內容 | 狀態 |
 |---|---|---|
 | 1 | 本機產生草稿：`x_text.py`（加權字數、網址偵測，13 項單元測試）、`x_draft.py`、`x_glossary.json`；草稿存 `output_x/drafts.json`，另產生審閱檔 `output_x/review_時間.md`。不推播、不發佈 | **完成（2026-11-06）** |
-| 2 | Cloud Functions：`admin_put_x_draft`、`admin_list_x_posts`、`x_line_webhook`（LINE 審核流程），發文先用假函式 | 未開始 |
+| 2 | Cloud Functions：`admin_put_x_draft`、`admin_list_x_posts`、`x_line_webhook`（LINE 審核流程），發文先用測試模式（`x_publisher.py` 不連 X，回傳 `TEST-` 假貼文 ID）；`x_draft.py` 送雲端、處理重寫與官網下架；`news_daily.py` 週報加【英文 X 貼文】段 | **完成（2026-11-06，已部署並在 LINE 實測通過）** |
 | 3 | 接上 X API：先測試帳號，再換醫院正式帳號 | 未開始 |
 
 **第一階段實作與 §4 的差異**
@@ -364,4 +364,27 @@ output_x/         ← 本機紀錄（x_daily.log、Claude 回應的 token 用量
 - 4722（八歲女童）被標出「未成年病人、照片可能可辨識、療效說法請確認」；人名（陳偉德、鄧子聰、陳明群）、科別、地名都列在「不確定譯名」。
 - 費用共 US$0.215（每篇 US$0.037～0.071）；系統提示快取有效（第 2 篇起快取讀取 2,281 token），與 §7 估計相符。
 - 院內網路不用關閉憑證驗證就能連上 Claude API（SDK 透過 `truststore` 使用 Windows 憑證庫）。
-- 待負責人評估英文品質；`sensitive_flags` 寫得較長，第二階段放進 LINE 訊息前可能要請 Claude 精簡成幾個短標籤。
+- 負責人評估英文品質：可以（2026-11-06）。`sensitive_flags` 寫得較長，LINE 訊息先完整顯示（小字），實際使用後再決定要不要精簡。
+
+**第二階段實作（2026-11-06）**
+
+雲端（`firebase/functions/`）：
+- `x_review.py`：純函式——狀態轉換、確認碼、版本檢查、文字指令解析、Flex／確認訊息；`x_posts.py`：Firestore transaction 讀寫與 webhook 事件處理；`x_line.py`：通知 bot 的 reply／push；`x_publisher.py`：發文（目前只有測試模式）；`x_text.py`：與根目錄同一份（測試會比對兩份內容一致）。
+- 測試 `tests/test_x_posts.py` 35 項（用記憶體版 store 取代 Firestore）：只按【發佈】不發文、連按兩次【確定發佈】只發一次、確認碼 10 分鐘失效／舊碼／偽造碼／取消後無效、修改後舊按鈕失效、超過字數或含網址不能發佈也不能存成新版本、非審核者完全不回應、每日上限、7 天過期、退件需原因、重寫流程、history 記錄每個動作、只能刪測試資料。
+
+與 §4 的差異：
+- **【退件】按鈕不直接退件**，回覆「請回覆『退件 N：原因』」，收到原因才改成 `rejected`（等於二次確認，也不用在雲端記「正在等哪篇的原因」）。
+- **webhook 同步處理**：收到【確定發佈】後在同一次請求內發文並回覆（reply 失效時改用 push）。測試模式瞬間完成；第三階段接上 X API 時再評估是否需要改成先回 200。處理中出錯只記 log、仍回 200，避免 LINE 重送（重送也會被確認碼與狀態擋下）。
+- `admin_put_x_draft` 多了 `action`：`put`（預設）、`repush`（重新推播）、`expire`（官網下架）、`delete`（只能刪測試資料，真的發到 X 的紀錄不能刪，避免同一篇再發一次）。
+- 雲端已有紀錄（任何狀態）的文章不會再產生草稿；本機 `drafts.json` 已有草稿的會**直接沿用、不再呼叫 Claude**（第一階段的 4 篇就是這樣送上雲端測試）。
+- 過期的草稿不能用「重寫 N」救回（已沒有短編號），要重新產生請在本機執行 `x_draft.py --ids ID --force`（需先 `--delete-test` 或確認雲端紀錄可刪）。
+- 每週排程要在 `.env` 設 `X_DRAFT_ENABLED=1` 才會產生草稿；預設關閉，LINE 實機測試通過後再開。
+- 修改譯名後提示加入譯名表（§4.3）尚未實作。
+- webhook 診斷：每個事件在 Firestore `xMeta/webhook` 記下時間、事件類型、按鈕動作、是否為審核者、錯誤或簽章不符（不含訊息內容與使用者 ID），`x_draft.py --status` 會顯示。Firebase CLI 的 `functions:log` 讀不到函式印出的訊息，靠這份紀錄判斷問題。
+
+**部署與 LINE 實測（2026-11-06）**
+- 部署：`npx firebase-tools` 自動下載的 15.35.0 在分析程式碼階段失敗（`fetch failed`），改用 `npx firebase-tools@15.30.2` 正常。
+- LINE 設定：通知 bot 是 **Agent_Peter**（`@572nyqav`，Provider tzuchi_CheckIn）。Webhook URL 設好、Verify 成功後，還要另外打開 **Use webhook**（API 查詢 `active: true`）。
+- 問題：按鈕一開始完全沒反應。原因是 secret `ADMIN_NOTIFY_LINE_USER_ID` 的值結尾帶空白／換行——LINE 推播會容忍，所以審核訊息推得出來，但 webhook 比對使用者 ID 不相等，被當成陌生人略過。改成比對前先 `strip()`（`ADMIN_NOTIFY_LINE_TOKEN`、`NOTIFY_LINE_CHANNEL_SECRET` 一併處理）。
+- 實測 4 篇（4740、4741、4739、4722，沿用第一階段草稿）：#1【發佈】→【確定發佈】成功（測試模式）；#2「修改 2：…」產生 v2；#4【發佈】→【取消】回到待審；#3 退件並記錄原因；「清單」正常。測試後用 `--delete-test` 刪除雲端資料。
+- 排程尚未啟用（`.env` 沒有 `X_DRAFT_ENABLED=1`）。

@@ -17,6 +17,9 @@ Cloud Functions（2nd gen, Python）進入點。sdd3.md §5 存取控制的後�
   admin_mark_contract_ready admin-only，本機 generate_contracts.py 呼叫（sdd5.md §4.5.1）
   admin_update_status        admin-only，本機 apply_review.py 呼叫（sdd5.md §4.8）
   line_webhook                公開，但需驗證 LINE 簽章，店家 LINE 官方帳號 webhook（sdd5.md §4.7）
+  admin_put_x_draft          admin-only，本機 x_draft.py 送英文 X 貼文草稿（sdd7.md §4.7）
+  admin_list_x_posts         admin-only，本機 x_draft.py 查草稿狀態、重寫佇列
+  x_line_webhook             公開，但需驗證 LINE 簽章，管理者通知 bot 的 webhook：審核英文 X 貼文（sdd7.md §4.5）
 
 安全模型（見 sdd3.md §5 實作計畫「架構總覽」）：
 - 這裡是唯一會碰 Firestore／Storage 的地方，前端/本機都不直接用相關 SDK。
@@ -39,6 +42,7 @@ import line_messaging
 import merchant_binding
 import rate_limit
 import storage_utils
+import x_posts
 from admin_auth import is_authorized
 from codes import check_and_consume_code, generate_and_activate_code
 from line_auth import LineVerifyError, verify_line_id_token
@@ -563,4 +567,71 @@ def line_webhook(req: https_fn.Request) -> https_fn.Response:
     # 寄送與回信。仍驗證簽章並回 200（LINE 平台要求 webhook 正常回應），但不處理任何事件、
     # 不回覆訊息；_handle_line_event 留著備查。要完全關閉，可在 LINE Official Account
     # Manager 的「回應設定」把 Webhook 關掉。
+    return _json_response({"ok": True})
+
+
+# ── 英文 X 貼文（sdd7.md）────────────────────────────────
+_NOTIFY_SECRETS = ["ADMIN_NOTIFY_LINE_TOKEN", "ADMIN_NOTIFY_LINE_USER_ID"]
+
+
+@https_fn.on_request(secrets=["ADMIN_SHARED_SECRET"] + _NOTIFY_SECRETS)
+def admin_put_x_draft(req: https_fn.Request) -> https_fn.Response:
+    """action=put（預設）：新草稿或重寫後的新版本，存入 xPosts 並推播審核訊息
+    action=repush：重新推播某篇的審核訊息；expire：設為過期（官網文章下架等）；delete：刪除測試資料"""
+    if not is_authorized(req.headers):
+        return _json_response({"ok": False, "error": "unauthorized"}, 401)
+    body = req.get_json(silent=True) or {}
+    action = body.get("action", "put")
+    store = x_posts.FirestoreStore(_db())
+    now = time.time()
+    try:
+        joomla_id = int(body.get("joomlaId"))
+    except (TypeError, ValueError):
+        return _json_response({"ok": False, "error": "missing_joomlaId"}, 400)
+    if action == "put":
+        if not body.get("generationFailed") and not ((body.get("version") or {}).get("text") or "").strip():
+            return _json_response({"ok": False, "error": "missing_text"}, 400)
+        result = x_posts.put_draft(store, body, now)
+    elif action == "repush":
+        result = x_posts.repush(store, joomla_id)
+    elif action == "expire":
+        result = x_posts.expire_post(store, joomla_id, now, (body.get("reason") or "").strip() or "本機設為過期")
+    elif action == "delete":
+        result = x_posts.delete_post(store, joomla_id)
+    else:
+        return _json_response({"ok": False, "error": "bad_action"}, 400)
+    return _json_response(result, 200 if result.get("ok") else 400)
+
+
+@https_fn.on_request(secrets=["ADMIN_SHARED_SECRET"] + _NOTIFY_SECRETS)
+def admin_list_x_posts(req: https_fn.Request) -> https_fn.Response:
+    """全部英文 X 貼文草稿（本機查詢、重寫佇列）；超過 7 天沒處理的順便改成過期並提醒"""
+    if not is_authorized(req.headers):
+        return _json_response({"ok": False, "error": "unauthorized"}, 401)
+    store = x_posts.FirestoreStore(_db())
+    posts = x_posts.list_posts(store, time.time())
+    return _json_response({"ok": True, "posts": posts, "webhook": store.webhook_info()})
+
+
+@https_fn.on_request(secrets=["NOTIFY_LINE_CHANNEL_SECRET"] + _NOTIFY_SECRETS)
+def x_line_webhook(req: https_fn.Request) -> https_fn.Response:
+    """管理者通知 bot 的 webhook（sdd7.md §4.5）：審核英文 X 貼文的按鈕與文字指令。
+    簽章用通知 bot 的 Channel Secret 驗證；只處理 ADMIN_NOTIFY_LINE_USER_ID 本人的事件。
+    處理中的錯誤只記 log 仍回 200，避免 LINE 重送造成重複處理（重複也會被確認碼與狀態擋下）。"""
+    body = req.get_data()
+    if not verify_line_webhook_signature(os.environ.get("NOTIFY_LINE_CHANNEL_SECRET", "").strip(), body,
+                                         req.headers.get("X-Line-Signature", "")):
+        print("x_line_webhook: invalid signature")
+        try:
+            _db().collection("xMeta").document("webhook").set({"at": time.time(), "invalidSignature": True})
+        except Exception:
+            pass
+        return _json_response({"ok": False, "error": "invalid_signature"}, 400)
+    payload = json.loads(body or b"{}")
+    store = x_posts.FirestoreStore(_db())
+    for event in payload.get("events", []):
+        try:
+            x_posts.handle_event(store, event, time.time())
+        except Exception as e:
+            print(f"x_line_webhook: event failed: {type(e).__name__}: {e}")
     return _json_response({"ok": True})

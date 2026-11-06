@@ -4,6 +4,7 @@
 對每一種內容（預設新聞稿、日誌都跑）：
 1. query_news.py --kind K --days N：從 Notes 擷取最近 N 天的文件（已下載的自動跳過）
 2. upload_joomla.py --kind K：官網沒有的建成草稿；官網已有的只記 ID；標題相似的列為待確認
+3. （.env 設 X_DRAFT_ENABLED=1 時）x_draft.py：已發佈的新聞稿用 Claude 產生英文 X 貼文草稿，送雲端由 LINE 審核（sdd7.md）
 最後把各類結果合成一則 LINE 推播（每次都發，沒有新文章也發，才知道排程有執行）
 執行過程完整寫入 news_daily.log
 注意：HCL Notes 用戶端開著時 Notes 會被鎖住，排程時間要避開有人使用這台電腦的時段
@@ -98,11 +99,49 @@ def build_section(kind, s):
     return parts
 
 
-def build_message(results):
-    """results: [(kind, summary)]"""
+def build_x_section(x):
+    """英文 X 貼文段落（x_draft.py 的 output_x/last_run.json）"""
+    parts = ["\n【英文 X 貼文】"]
+    if x.get("error"):
+        parts.append(f"❌ 執行錯誤：{x['error']}")
+    if x.get("created"):
+        parts.append(f"✅ 新草稿 {len(x['created'])} 篇，已推播到 LINE 待審：")
+        parts += [f"・#{a['no']} {a['title']}" for a in x["created"]]
+    if x.get("rewritten"):
+        parts.append(f"🔁 重寫 {len(x['rewritten'])} 篇，已重新推播：")
+        parts += [f"・#{a['no']} {a['title']}" for a in x["rewritten"]]
+    if x.get("expired"):
+        parts.append(f"⌛ 官網已下架，草稿設為過期 {len(x['expired'])} 篇")
+    if x.get("failed"):
+        parts.append(f"❌ 失敗 {len(x['failed'])} 篇：")
+        parts += [f"・{a['title']}：{a['reason']}" for a in x["failed"]]
+    if not (x.get("error") or x.get("created") or x.get("rewritten") or x.get("failed")):
+        parts.append("✔️ 沒有新的英文貼文草稿")
+    if not x.get("error"):
+        parts.append(f"目前待審 {x.get('pending', 0)} 篇、發佈失敗待處理 {x.get('post_failed', 0)} 篇（在 LINE 回「清單」可查看）")
+    return parts
+
+
+def run_x_draft():
+    """英文 X 貼文草稿；失敗不影響上稿與通知，只在通知裡顯示"""
+    path = os.path.join(BASE_DIR, "output_x", "last_run.json")
+    if os.path.exists(path):
+        os.remove(path)
+    code, out = run_step("英文 X 貼文草稿", ["x_draft.py"], timeout=30 * 60)
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {"error": f"x_draft.py 沒有產生結果（exit code {code}），請查看 news_daily.log"}
+
+
+def build_message(results, x_result=None):
+    """results: [(kind, summary)]；x_result：英文 X 貼文結果（沒有執行就是 None）"""
     parts = [f"[新聞稿／日誌自動上稿] {datetime.now():%Y-%m-%d %H:%M}"]
     for kind, s in results:
         parts += build_section(kind, s)
+    if x_result is not None:
+        parts += build_x_section(x_result)
     parts.append("\n詳細記錄：news_daily.log")
     return "\n".join(parts)
 
@@ -149,13 +188,19 @@ def main():
     parser.add_argument("--days", type=int, default=7, help="擷取最近幾天（預設 7，含今天）")
     parser.add_argument("--kind", nargs="+", choices=joomla_kinds.KINDS, default=list(joomla_kinds.KINDS),
                         help="要處理哪幾種（預設 news diary 都跑）")
+    parser.add_argument("--no-x", action="store_true", help="這次不產生英文 X 貼文草稿")
     args = parser.parse_args()
 
     log(f"===== 自動上稿開始（{'、'.join(args.kind)}，最近 {args.days} 天）=====")
     results = [(kind, run_kind(kind, args.days)) for kind in args.kind]
 
+    # 英文 X 貼文草稿（sdd7.md）：.env 設 X_DRAFT_ENABLED=1 才執行；要在新聞稿上傳之後跑
+    x_result = None
+    if os.getenv("X_DRAFT_ENABLED", "0") == "1" and "news" in args.kind and not args.no_x:
+        x_result = run_x_draft()
+
     # 每次都發，沒有新文章也發，才知道排程有執行
-    notify_ok = notify(build_message(results))
+    notify_ok = notify(build_message(results, x_result))
 
     log("===== 結束 =====")
     # 任何錯誤、失敗或通知失敗都回傳非 0，工作排程器的「上次執行結果」才看得出來
