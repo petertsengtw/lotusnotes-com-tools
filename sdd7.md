@@ -391,10 +391,14 @@ output_x/         ← 本機紀錄（x_daily.log、Claude 回應的 token 用量
 
 **第三階段實作（2026-11-06）**
 - **驗證方式定案：OAuth 1.0a 使用者情境。** 在醫院 X 帳號登入狀態下申請開發者帳號、建立 App，後台產生的四組金鑰（API Key／Secret、Access Token／Secret）就代表醫院帳號，不會過期，直接放 Cloud Functions secret（`X_API_KEY`、`X_API_SECRET`、`X_ACCESS_TOKEN`、`X_ACCESS_TOKEN_SECRET`）。不用 OAuth 2.0：官方範例用的 OAuth 2.0 權杖約 2 小時過期，雲端要保存並輪替 refresh token，徒增複雜度。
-- 端點：圖片 `POST upload.x.com/1.1/media/upload.json`（取 `media_id_string`）→ alt text `POST api.x.com/2/media/metadata` → 發文 `POST api.x.com/2/tweets`（`media.media_ids`）。依 X 官方 GitHub 範例（xdevplatform/samples）與 docs.x.com 的端點說明；docs.x.com 從院內網路連不上，實際行為以第一次正式發文為準。
+- 端點：圖片 `POST api.x.com/2/media/upload`（multipart，`media`＋`media_category=tweet_image`，取 `data.id`）→ alt text `POST api.x.com/2/media/metadata` → 發文 `POST api.x.com/2/tweets`（`media.media_ids`）。依 X 官方 OpenAPI 規格（`api.x.com/2/openapi.json`，三個端點都接受 OAuth 1.0a）；docs.x.com 從院內網路連不上，實際行為以第一次正式發文為準。
 - `X_POST_MODE`（`firebase/functions/.env`）：預設 `test`；設 `live` 並重新部署 `x_line_webhook` 才會真的發文。
 - 圖片讀取或上傳失敗：**不發文**，狀態回到待審，回覆原因並附【不附圖發佈】【取消】確認（「不附圖」記在雲端確認碼裡，不從按鈕資料判斷）。alt text 設定失敗不擋發文，只在回覆中註明。
 - 逾時：只記 `post_failed`、請人到 X 確認，不自動重試；X 回報重複內容同樣記失敗。
 - `admin_x_whoami`＋`x_draft.py --whoami`：不發文，確認憑證屬於哪個帳號與目前模式；正式啟用前必跑。
 - 測試 `tests/test_x_publisher.py` 13 項（假的 HTTP，不連 X）；雲端測試合計 119 項。
 - 費用：依第三方整理（2026 年 X 改為預付點數、按次計費），一般貼文每則約 US$0.015、含連結約 US$0.20，未從 X 官方確認；需先在 X Developer Console 儲值。
+
+**正式發文前的修正（2026-11-18）**
+- 排程：2026-11-16 `x_draft.py` 連雲端收到非 JSON 回應（`連不到雲端：Expecting value`），沒有產生草稿。當時 Portal 登入排在最後發 LINE 通知前，研判是請求被導到上網認證頁；`news_daily.py` 改成執行 `x_draft.py` 前先登入 Portal。下次排程（2026-11-23）確認。
+- 圖片上傳：X 已公告停用 v1.1 媒體上傳端點，`x_publisher.py` 改用 v2 `POST /2/media/upload`。尚未對 X 實際上傳過，以第一次正式發文為準。

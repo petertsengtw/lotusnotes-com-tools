@@ -8,7 +8,7 @@ X_POST_MODE（firebase/functions/.env）：
 憑證（Cloud Functions secret）：X_API_KEY、X_API_SECRET（App 的 Consumer Keys）、
 X_ACCESS_TOKEN、X_ACCESS_TOKEN_SECRET（醫院帳號的 Access Token，需用 Read and write 權限產生）
 
-流程：讀官網上的摘要圖片 → 上傳到 X（v1.1 media/upload）→ 設 alt text（v2 media/metadata）
+流程：讀官網上的摘要圖片 → 上傳到 X（v2 media/upload）→ 設 alt text（v2 media/metadata）
 → 發文（v2 POST /2/tweets）。圖片讀取或上傳失敗時**不發文**，回傳 image_failed，
 由審核者決定要不要改成不附圖發佈（不自動降級）。alt text 設定失敗不擋發文，只在回覆中註明。
 """
@@ -19,7 +19,7 @@ import time
 
 import requests
 
-UPLOAD_URL = "https://upload.x.com/1.1/media/upload.json"
+UPLOAD_URL = "https://api.x.com/2/media/upload"
 METADATA_URL = "https://api.x.com/2/media/metadata"
 TWEET_URL = "https://api.x.com/2/tweets"
 ME_URL = "https://api.x.com/2/users/me"
@@ -69,7 +69,7 @@ def _upload_image(auth, image_url: str, http) -> str:
                      data={"media_category": "tweet_image"}, timeout=TIMEOUT)
     if resp.status_code not in (200, 201):
         raise RuntimeError(f"上傳圖片到 X 失敗 {_error(resp)}")
-    media_id = resp.json().get("media_id_string")
+    media_id = (resp.json().get("data") or {}).get("id")
     if not media_id:
         raise RuntimeError("上傳圖片到 X 沒有回傳 media_id")
     return media_id

@@ -28,7 +28,7 @@ class FakeHttp:
     def __init__(self, image=None, upload=None, metadata=None, tweet=None):
         self.calls = []
         self.image = image or Resp(200, content=b"\xff\xd8jpeg")
-        self.upload = upload or Resp(200, {"media_id_string": "M1"})
+        self.upload = upload or Resp(200, {"data": {"id": "M1", "media_key": "3_M1"}})
         self.metadata = metadata or Resp(200, {})
         self.tweet = tweet or Resp(201, {"data": {"id": "T1", "text": "x"}})
 
@@ -65,6 +65,10 @@ def test_live_with_image_and_alt(live):
     assert r == {"ok": True, "tweetId": "T1", "tweetUrl": "https://x.com/i/web/status/T1", "test": False, "altFailed": ""}
     urls = [c[1] for c in http.calls]
     assert urls == ["https://site/img.jpg", x_publisher.UPLOAD_URL, x_publisher.METADATA_URL, x_publisher.TWEET_URL]
+    assert x_publisher.UPLOAD_URL == "https://api.x.com/2/media/upload"
+    upload = http.calls[1][2]
+    assert upload["files"] == {"media": b"\xff\xd8jpeg"} and upload["data"] == {"media_category": "tweet_image"}
+    assert upload["auth"] is not None
     assert http.calls[2][2]["json"] == {"id": "M1", "metadata": {"alt_text": {"text": "A photo."}}}
     assert http.calls[3][2]["json"] == {"text": "Hello", "media": {"media_ids": ["M1"]}}
     assert http.calls[3][2]["auth"] is not None
@@ -94,6 +98,13 @@ def test_upload_failure_does_not_post(live):
     http = FakeHttp(upload=Resp(403, {"errors": [{"message": "forbidden"}]}))
     r = x_publisher.post("Hello", "https://site/img.jpg", "", http=http)
     assert r["imageFailed"] and "forbidden" in r["error"]
+    assert x_publisher.TWEET_URL not in [c[1] for c in http.calls]
+
+
+def test_upload_without_media_id_does_not_post(live):
+    http = FakeHttp(upload=Resp(200, {"data": {}}))
+    r = x_publisher.post("Hello", "https://site/img.jpg", "", http=http)
+    assert r["imageFailed"] and "media_id" in r["error"]
     assert x_publisher.TWEET_URL not in [c[1] for c in http.calls]
 
 

@@ -122,8 +122,22 @@ def build_x_section(x):
     return parts
 
 
+def ensure_portal():
+    """通過院內 Portal 上網認證。排程一早執行時可能還沒認證，連外的請求會被導到認證頁
+    （2026-10-19～11-02 LINE 通知逾時；2026-11-16 x_draft.py 連雲端收到非 JSON 回應）"""
+    try:
+        from auto_checkin import portal_login   # 匯入時不會操作 Notes；Portal 登入過程記在 checkin.log
+        ok = portal_login()
+    except Exception as ex:
+        log(f"Portal 上網認證發生錯誤：{type(ex).__name__}: {ex}")
+        return False
+    log("Portal 上網認證：" + ("成功／已登入" if ok else "失敗，仍繼續執行"))
+    return ok
+
+
 def run_x_draft():
     """英文 X 貼文草稿；失敗不影響上稿與通知，只在通知裡顯示"""
+    ensure_portal()                         # x_draft.py 要連 Claude API 與 Cloud Functions
     path = os.path.join(BASE_DIR, "output_x", "last_run.json")
     if os.path.exists(path):
         os.remove(path)
@@ -147,11 +161,8 @@ def build_message(results, x_result=None):
 
 
 def notify(text):
-    """發 LINE 通知，成功回傳 True
-    排程在一早執行時，這台電腦可能還沒通過院內 Portal 上網認證，連不到 api.line.me
-    （2026-10-19～11-02 三次都逾時），所以比照 auto_checkin.py 先登入 Portal 再發"""
-    from auto_checkin import portal_login   # 匯入時不會操作 Notes；Portal 登入過程記在 checkin.log
-    log("Portal 上網認證：" + ("成功／已登入" if portal_login() else "失敗，仍嘗試發送"))
+    """發 LINE 通知，成功回傳 True；比照 auto_checkin.py 先登入 Portal 再發"""
+    ensure_portal()
     try:
         send_line(text)
         log("LINE 通知已送出")
