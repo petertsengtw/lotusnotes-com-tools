@@ -10,91 +10,7 @@
 - **功能六・特約商店線上申請**：店家線上填表申請加入特約，職工福利小組審核通過後系統自動產生「特約商店同意書」PDF（2026-10 起由合約書改為同意書，只需店家核章），職工福利小組用 Email 把同意書寄給店家、店家蓋章後直接回信（2026-10-28 起；網頁上傳與 LINE 回傳已停用）；店家一送出申請就用 LINE 推播提醒管理者審查，詳見 `sdd5.md`
 - **功能七・個人薪資條統計**：從 Notes「電子薪資條」資料庫讀出本人歷年歷月的薪資條，匯出成 CSV，並畫出每月實發、每年應發（依大類）兩張長條圖；純本機、只讀，輸出不進 git，詳見 `sdd6.md`
 
-各功能的詳細說明見下方對應章節。
-
----
-
-## 系統流程圖
-
-> 下圖涵蓋功能一～五。功能六（特約商店線上申請，含表單、審核、同意書套版、Email 寄送與回信結案）自成一套較複雜的流程，畫在 `sdd5.md` 開頭的流程圖裡，不重複畫在這裡。功能七（個人薪資條）只是「Notes → CSV → 長條圖」，架構見 `sdd6.md` §4.1。
-
-```mermaid
-flowchart TD
-    A([Windows 工作排程器]) --> B[task_checkin_in.bat\ntask_checkin_out.bat]
-    B --> C[auto_checkin.py]
-
-    C --> D[1. Lotus Notes COM API]
-    D --> E[(hmsign.nsf\n打卡資料庫)]
-    E --> F{簽到退成功?}
-    F -- 失敗 --> ERR([結束 / 記錄錯誤])
-    F -- 成功 --> G[2. portal_login]
-
-    G --> H[GET /portal?]
-    H --> I{magic token\n存在?}
-    I -- 否，已登入 --> K
-    I -- 是 --> J[POST / 帳密 + magic token]
-    J --> K[3. send_line_message]
-
-    K --> L[LINE Messaging API]
-    L --> M([LINE 推播通知])
-
-    %% 新聞稿流程（每週一 07:00 排程，也可手動執行各步驟）
-    A --> NB[task_news_daily.bat\n每週一 07:00]
-    NB --> ND[news_daily.py]
-    N([手動執行]) --> O
-    ND --> O[query_news.py --days 14\n新聞稿、日誌各跑一次]
-    O --> P[Lotus Notes COM API]
-    P --> Q[(mddpdoc.nsf\n新聞稿／醫院日誌 View)]
-    Q --> R[news_dxl.py 解析 DXL\noutput/ 文字、圖片、layout.json]
-
-    ND --> S
-    R --> S[upload_joomla.py]
-    S --> T[Joomla 4 REST API]
-    T --> SD{官網已有?}
-    SD -- 同標題 --> SE[只記文章 ID\n不重複上傳]
-    SD -- 標題相似 --> SF[待確認\n不上傳]
-    SF --> SG([人工判斷\nupload_joomla.py --resolve])
-    SG -. new .-> S
-    SD -- 沒有 --> SH[上傳圖片\n圖片放回原位、圖說在下\n第一張設摘要圖片]
-    SH --> U([官網草稿文章])
-    U --> UV([後台人工審核發佈])
-    S --> SJ[output/last_upload.json]
-    SJ --> SK[每次都通知結果\n沒有新文章也發]
-    SK --> L
-    SJ --> SL([完整過程寫入\nnews_daily.log])
-
-    %% 特約商店說明頁部署（join.html/qa.html/style.css 等靜態頁，平常不執行）
-    V([手動執行\n平常不要跑]) --> W[deploy_store.py]
-    W --> X[Lotus Notes COM API]
-    X --> Y[(ContributingStore.nsf\n特約商店資料庫)]
-    Y --> Z[匯出 store/output/stores.json]
-    Z --> AA[SSH 金鑰 + scp 上傳]
-    AA --> AB([Ubuntu 網站伺服器\nstore/web/index.html\nQR Code 說明頁])
-
-    %% 特約商店資料同步到 Firestore（日常更新資料改用這支）
-    AC([手動執行]) --> AD[sync_stores_to_firestore.py]
-    AD --> X
-    AD --> AE[Cloud Functions\nadmin_push_stores]
-    AE --> AF[(Firestore\nstoreData)]
-
-    %% 同仁查詢：先加好友，再透過圖文選單進 LIFF 身分驗證
-    AB -. 掃 QR Code / 點連結 .-> AR([加入 LINE@ 好友])
-    AR --> AS([圖文選單「特約商店查詢」\nLINE OA Manager 設定，非本專案])
-    AS --> AG([LIFF 驗證查詢頁\nstore/web/liff/])
-    AG --> AH{已完成驗證?}
-    AH -- 否，首次使用 --> AI[輸入姓名/Notes ID\n+ 本期驗證碼]
-    AI --> AJ[Cloud Functions\nverify]
-    AJ --> AK[(Firestore\nlineAuth / verificationCodes\n/ codeAttempts)]
-    AH -- 是 --> AL[Cloud Functions\nstores]
-    AL --> AF
-    AL --> AG
-
-    %% 期效性驗證碼換發
-    AM([季度手動執行]) --> AN[broadcast_code.py]
-    AN --> AO[Cloud Functions\nadmin_rotate_code]
-    AO --> AK
-    AN --> AP([印出新驗證碼\n福委會人工張貼院內公佈欄])
-```
+各功能的詳細說明與流程圖見下方對應章節。
 
 ---
 
@@ -153,6 +69,19 @@ ANTHROPIC_API_KEY=你的Claude_API金鑰      # 英文 X 貼文草稿用（x_dra
 1. **Lotus Notes 簽到／退** — 寫入 `hmsign.nsf`
 2. **Portal 登入** — POST 至院內上網認證頁面，取得對外網路
 3. **LINE 通知** — 推播完成訊息給自己
+
+```mermaid
+flowchart TD
+    A(["工作排程器<br/>task_checkin_in.bat / task_checkin_out.bat"]) --> B["auto_checkin.py in 或 out"]
+    B --> C{"今天列在 holidays.txt？"}
+    C -- 是 --> D(["只寫 checkin.log 就結束<br/>不打卡、不登入 Portal、不發 LINE"])
+    C -- 否 --> E["Notes COM API 建立打卡文件<br/>hmsign.nsf"]
+    E --> F{"打卡成功？"}
+    F -- 成功 --> G["Portal 上網認證<br/>已登入就略過"]
+    G --> H(["LINE 通知打卡完成"])
+    F -- 失敗 --> I["Portal 上網認證<br/>取得對外網路才能發通知"]
+    I --> J(["LINE 警告打卡失敗與處理方式<br/>以錯誤碼結束"])
+```
 
 ```powershell
 # 簽到
@@ -215,6 +144,18 @@ venv32\Scripts\python.exe auto_checkin.py out
 
 連線至 `mddpdoc.nsf`，依日期區間下載新聞稿文字與內嵌圖片。
 
+```mermaid
+flowchart TD
+    A(["手動執行：輸入起訖日期"]) --> C["query_news.py"]
+    B(["news_daily.py 排程：--kind、--days"]) --> C
+    C --> D[("Notes mddpdoc.nsf<br/>新聞稿／醫院日誌 View")]
+    D --> E{"這篇已下載過？<br/>checklist.json 或資料夾已存在"}
+    E -- 是 --> F(["跳過"])
+    E -- 否 --> G["news_dxl.py 解析 DXL<br/>段落與圖片的先後順序"]
+    G --> H["存到本機資料夾<br/>content.txt、layout.json、img_000.jpg"]
+    H --> I(["寫入 checklist.json"])
+```
+
 ```powershell
 venv32\Scripts\python.exe query_news.py
 ```
@@ -250,6 +191,26 @@ output/
 ## 功能三：上傳至 Joomla（`upload_joomla.py`）
 
 將 `query_news.py` 下載的新聞稿上傳至 Joomla 4 網站，建立草稿文章。
+
+```mermaid
+flowchart TD
+    A(["upload_joomla.py"]) --> B{"Joomla API 連線成功？"}
+    B -- 否 --> C(["記錄錯誤後結束"])
+    B -- 是 --> D["從 checklist.json 找待上傳文章<br/>排除 joomla_skip、待確認、已有文章 ID"]
+    D --> E{"官網已有同標題？"}
+    E -- 有 --> F(["只記文章 ID，不重複上傳"])
+    E -- 沒有 --> G{"官網有相似標題？"}
+    G -- 有 --> H["列為待確認，先不上傳"]
+    H --> I{"人工執行 --resolve"}
+    I -- "new：不同篇" --> J(["下次執行照常上傳"])
+    I -- "文章 ID：同一篇" --> F
+    G -- 沒有 --> K["上傳全部圖片"]
+    K --> L{"圖片都成功？"}
+    L -- 否 --> M(["本篇不建立，下次整篇重試"])
+    L -- 是 --> N["依 layout.json 組內文<br/>第一張圖設為摘要圖片"]
+    N --> O["建立 Joomla 草稿文章"]
+    O --> P(["後台人工審核後發佈"])
+```
 
 ```powershell
 venv32\Scripts\python.exe upload_joomla.py            # 正式上傳
@@ -312,6 +273,24 @@ venv32\Scripts\python.exe upload_joomla.py --kind diary
 
 ### 每日自動上稿（`news_daily.py`，排程用）
 
+```mermaid
+flowchart TD
+    A(["工作排程器：每週一 07:00<br/>task_news_daily.bat"]) --> B["news_daily.py --days 14"]
+    subgraph KINDS["新聞稿、日誌各跑一次"]
+        C["query_news.py 擷取"] --> D{"擷取成功？"}
+        D -- 是 --> E["upload_joomla.py 上傳"]
+        D -- 否 --> F["記下錯誤，這一類不上傳"]
+    end
+    B --> C
+    E --> G{"X_DRAFT_ENABLED=1？"}
+    F --> G
+    G -- 是 --> H["Portal 上網認證<br/>x_draft.py 推播選文清單"]
+    G -- 否 --> I["Portal 上網認證"]
+    H --> I
+    I --> J(["合併成一則 LINE 通知<br/>沒有新文章也發"])
+    J --> K(["完整過程寫入 news_daily.log"])
+```
+
 ```powershell
 venv32\Scripts\python.exe news_daily.py                      # 新聞稿、日誌各擷取最近 7 天 → 上傳 → 發 LINE 通知結果
 venv32\Scripts\python.exe news_daily.py --days 14            # 排程用的範圍
@@ -341,6 +320,49 @@ venv32\Scripts\python.exe upload_joomla.py --kind diary --resolve 4259AE0F 4697 
 
 把官網**已發佈**（state=1）、最近 14 天內的新聞稿標題推播到 LINE 讓你選文，選中的文章才用 Claude（`claude-opus-5-5`）改寫成英文 X 貼文草稿，送到雲端（`admin_put_x_draft`），由**通知 bot** 推播到 LINE 審核：按【發佈】→ 再按【確定發佈】才發文。**本機程式沒有發文功能，也不持有 X 憑證。** 雲端發文預設是**測試模式**（不連 X，回傳假貼文 ID）；`X_POST_MODE=live` 才真的發文（見下方部署第 4 步）。
 
+**選文與改寫**
+
+```mermaid
+flowchart TD
+    A(["每週排程或手動執行<br/>x_draft.py"]) --> B["找最近 14 天已發佈、還沒列過的新聞"]
+    B --> C["LINE 推播編號與中文標題<br/>這一步不呼叫 Claude"]
+    C --> D{"審核者回覆"}
+    D -- 略過 --> E(["不改寫，不花 Claude token"])
+    D -- "選 1 3、選 1-3、全選" --> F["雲端標記為已選"]
+    F --> G["這台電腦每 10 分鐘執行<br/>x_draft.py --selected 領取"]
+    H(["手動指定舊文章<br/>x_draft.py --ids"]) --> I
+    G --> I["Claude 改寫英文草稿<br/>字數、網址或院名開頭不符時重寫一次"]
+    I --> J{"改寫成功？"}
+    J -- 否 --> K(["標記失敗，可回 選 N 再試"])
+    J -- 是 --> L["摘要圖片預存到 Firestore xImages<br/>圖片失敗不擋草稿"]
+    L --> M["admin_put_x_draft 送到雲端"]
+    M --> N(["LINE 推播審核卡片"])
+```
+
+**審核與發文（全部在雲端，本機沒有發文功能）**
+
+```mermaid
+flowchart TD
+    A(["LINE 審核卡片"]) --> B{"審核者操作"}
+    B -- 修改 --> C["存成新版本<br/>舊版本按鈕失效"]
+    C --> A
+    B -- 重寫 --> D["這台電腦下次排程請 Claude 重寫"]
+    D --> A
+    B -- 退件 --> E(["結案，不再出現"])
+    B -- "7 天沒處理" --> F(["草稿過期"])
+    B -- 發佈 --> G["回覆確認訊息<br/>確認碼 10 分鐘有效"]
+    G --> H{"按【確定發佈】<br/>今天已達每日上限？"}
+    H -- 是 --> I(["草稿保留，明天再發"])
+    H -- 否 --> J["從 xImages 取圖並上傳到 X<br/>設定 alt text"]
+    J --> K{"圖片上傳成功？"}
+    K -- 否 --> L["還沒發文<br/>由審核者決定是否不附圖發佈"]
+    L --> G
+    K -- 是 --> M["POST /2/tweets 發文"]
+    M --> N{"發文成功？"}
+    N -- 是 --> O(["回覆貼文網址"])
+    N -- 否 --> P(["標記發佈失敗<br/>先到 X 確認，不自動重試"])
+```
+
 ```powershell
 venv32\Scripts\python.exe x_draft.py --dry-run          # 只列出會處理哪些文章，不呼叫 Claude、不送雲端
 venv32\Scripts\python.exe x_draft.py                    # 列出最近 14 天的新文章，用 LINE 推播中文標題讓你選文（不呼叫 Claude）
@@ -365,7 +387,7 @@ venv32\Scripts\python.exe -m unittest test_x_text test_x_draft -v  # 字數、�
 - ⚠️ 2026-11-16 排程沒有產生草稿；已改成執行 `x_draft.py` 前先通過 Portal 認證，待 2026-11-23 排程確認。
 - 下一步：到 @hltchos 確認圖片與 alt text 顯示正常 → 確認個人帳號 @petertsengtw 的舊金鑰已撤銷。
 
-**LINE 上的操作**（只接受 `ADMIN_NOTIFY_LINE_USER_ID` 本人）：按鈕【發佈】【修改】【退件】（【修改】在手機上會把目前全文預填到輸入框，改好送出即可；電腦版複製 bot 回覆的文字）；文字 `OK N`（等同【發佈】）、`修改 N：英文全文`、`重寫 N：指示`、`退件 N：原因`、`清單`。【確定發佈】的確認碼 10 分鐘有效、只能用一次；修改後舊版本的按鈕全部失效；草稿 7 天沒處理會過期；每日發文上限由 `firebase/functions/.env` 的 `X_MAX_POSTS_PER_DAY` 控制（程式預設 5 篇，目前設定 20 篇），改完要重新部署 `x_line_webhook`。
+**LINE 上的操作**（只接受 `ADMIN_NOTIFY_LINE_USER_ID` 本人）：按鈕【發佈】【修改】【退件】（【修改】在手機上會把目前全文預填到輸入框，改好送出即可；電腦版複製 bot 回覆的文字）；文字 `OK N`（等同【發佈】）、`修改 N：英文全文`、`重寫 N：指示`、`退件 N：原因`、`清單`。【確定發佈】的確認碼 10 分鐘有效、只能用一次；修改後舊版本的按鈕全部失效；草稿 7 天沒處理會過期；每天最多發 5 篇（`firebase/functions/.env` 的 `X_MAX_POSTS_PER_DAY`，改完要重新部署 `x_line_webhook`）。
 
 **選文（省 Claude token）**：每梯次先在 LINE 收到編號＋中文標題，只有選中的文章才會呼叫 Claude。回覆 `選 1 3`、`選 1-3`、`全選`、`略過`，`選文` 可重看清單。列過的文章不會在下一梯次重複出現；改寫失敗的可回 `選 N` 再試；超過 14 天的舊文章不會進清單，要用 `x_draft.py --ids` 指定。選完後由這台電腦改寫，所以**電腦要開機並登入**，需要建立一次排程（每 10 分鐘檢查，沒有選文時不呼叫 Claude）：
 
@@ -394,6 +416,16 @@ schtasks /Create /TN "英文X貼文選文改寫" /SC MINUTE /MO 10 /TR "D:\tzuch
 
 從 `ContributingStore.nsf` 匯出未作廢、未過期的特約商店清單，部署成一個給院內同仁用手機查詢的網頁。**查詢頁已上線存取控制**（見下方「特約商店查詢頁存取控制」）：`store/web/index.html` 現在是一個說明頁面，附上加入 LINE@ 好友的 QR Code 跟連結；同仁加好友後透過圖文選單進入 LIFF 查詢頁，實際查詢資料只能透過 LINE 登入 + 驗證碼綁定後取得。
 
+```mermaid
+flowchart TD
+    A(["日常更新：手動執行<br/>sync_stores_to_firestore.py"]) --> B[("Notes ContributingStore.nsf")]
+    B --> C["讀取未作廢、未過期的特約商店"]
+    C --> D["Cloud Functions admin_push_stores"]
+    D --> E[("Firestore storeData")]
+    F(["只在更新靜態頁時執行<br/>deploy_store.py"]) --> G["從 Notes 匯出 stores.json<br/>連同 store/web/ 用 scp 上傳"]
+    G --> H(["Ubuntu 網站伺服器<br/>跑完務必手動刪除 stores.json"])
+```
+
 > **`store/deploy_store.py` 平常不要再執行**：這支腳本會把 `stores.json`（完整店家資料）跟其他靜態頁面一起 scp 到正式站，一旦跑了就會讓 `stores.json` 重新變成任何人都能直接用網址抓取的公開檔案，等於繞過剛做好的存取控制。目前只保留這支腳本的原始碼與說明供參考／未來需要時查閱，日常更新特約商店清單一律改用下面的 `sync_stores_to_firestore.py`。若真的需要重跑 `deploy_store.py`（例如要更新 `join.html`/`qa.html`/`style.css` 這些靜態頁），跑完務必手動把正式站上的 `stores.json` 刪掉。
 
 ```powershell
@@ -421,6 +453,40 @@ STORE_REMOTE_PATH=/var/www/html/store
 ### 特約商店查詢頁存取控制（已上線）
 
 完整設計見 `sdd3.md` §5。同仁掃 LINE@ QR code 加好友、點選圖文選單「特約商店查詢」，第一次使用會在 LIFF 頁輸入姓名/Notes ID + 院內公佈欄公告裡的本期驗證碼完成綁定，之後查詢優惠都透過這個 LINE@ 進行，不用重複驗證。後端是 Cloud Functions（Python）+ Firestore（專案 `hlwelfare`），本機這台機器完全不持有 Firebase 憑證，只用共用密鑰打 Cloud Functions 的 admin 端點——見 `firebase/` 目錄與下方新增的工具腳本。
+
+**同仁查詢**
+
+```mermaid
+flowchart TD
+    A(["同仁掃 QR Code 加入 LINE@"]) --> B["圖文選單「特約商店查詢」<br/>開啟 LIFF 頁"]
+    B --> C["帶 LINE ID Token 呼叫 stores"]
+    C --> D{"lineAuth 已驗證？"}
+    D -- 是 --> E[("Firestore storeData")]
+    E --> F(["顯示特約商店清單"])
+    D -- 否 --> G["輸入姓名／Notes ID 與本期驗證碼"]
+    G --> H["Cloud Functions verify"]
+    H --> I{"帳號鎖定中？"}
+    I -- 是 --> J(["請稍後再試"])
+    I -- 否 --> K{"驗證碼有效？"}
+    K -- 是 --> L["lineAuth 寫入已驗證"]
+    L --> C
+    K -- 否 --> M["累計失敗次數<br/>連錯 5 次鎖定 15 分鐘"]
+    M --> G
+```
+
+**管理者例行作業**
+
+```mermaid
+flowchart TD
+    A(["季度換碼<br/>broadcast_code.py 部門名稱"]) --> B["Cloud Functions admin_rotate_code"]
+    B --> C[("Firestore verificationCodes<br/>同部門舊碼停用，新碼 90 天有效")]
+    B --> D(["印出新驗證碼<br/>人工張貼到院內公佈欄"])
+    E(["季度覆核<br/>import_roster.py 名單.csv"]) --> F["Cloud Functions admin_import_roster<br/>比對已驗證同仁與在職名單"]
+    F --> G["印出差異報告"]
+    G --> H{"加上 --commit？"}
+    H -- 否 --> I(["只看報告，不撤銷"])
+    H -- 是 --> J[("Firestore lineAuth<br/>撤銷已離職同仁")]
+```
 
 已完成並實測：Cloud Functions 五支端點（`verify`／`stores`／`admin_push_stores`／`admin_rotate_code`／`admin_import_roster`）部署上線、`store/web/liff/index.html` 部署上線、真實 LINE 帳號走完「加好友 → 輸入姓名+驗證碼 → 查詢」全流程、`store/web/index.html` 正式切換成附加入 LINE@ 好友 QR Code 的說明頁（圖文選單「特約商店查詢」已在 LINE Official Account Manager 設定好連到 LIFF 頁，非本專案程式碼處理）、正式站殘留的公開 `stores.json` 已刪除。
 
@@ -479,6 +545,20 @@ venv32\Scripts\python.exe store\deploy_liff.py
 
 從院內公佈欄（`mdabulletin.nsf`）匯出「職工福利行政小組」發布、尚未過期的公告（含內嵌圖片），部署一個限本院同仁使用的查詢頁。跟特約商店查詢頁共用同一套 LINE@ + LIFF 身分驗證（sdd3.md §5），但公告資料**不進 Firebase**，存在 Ubuntu 網站伺服器一個沒有任何頁面連結、路徑是亂碼的目錄下——Cloud Functions 的 `bulletin` 端點驗證身分通過後才代替使用者去抓那個網址，詳見 `sdd4.md`。
 
+```mermaid
+flowchart TD
+    A(["bulletin/deploy_bulletin.py<br/>或 sync_all.py"]) --> B[("Notes mdabulletin.nsf")]
+    B --> C["匯出未過期公告<br/>bulletin.json 與內嵌圖片"]
+    C --> D["清空遠端 images 後用 scp 上傳"]
+    D --> E[("Ubuntu 網站伺服器<br/>亂碼路徑目錄")]
+    F(["同仁開啟圖文選單<br/>福利公告 LIFF 頁"]) --> G["Cloud Functions bulletin"]
+    G --> H{"lineAuth 已驗證？"}
+    H -- 否 --> I(["先完成身分驗證<br/>流程同功能四"])
+    H -- 是 --> J["由雲端代為讀取 bulletin.json"]
+    E --> J
+    J --> K(["顯示公告與圖片"])
+```
+
 ```powershell
 venv32\Scripts\python.exe bulletin\deploy_bulletin.py
 venv32\Scripts\python.exe store\deploy_liff.py
@@ -506,6 +586,24 @@ venv32\Scripts\python.exe sync_all.py
 ## 功能六：特約商店線上申請（`store/`，見 `sdd5.md`）
 
 取代原本 `store/web/join.html` 純聯絡資訊頁的做法：店家在 `store/web/apply.html` 線上填表申請加入特約（含優惠內容、優惠適用期間「長期有效／至指定日期止」）；職工福利小組用 `apply_review.py` 互動式審核（含 §4.10 統一編號真實性查證），核准後 `generate_contracts.py` 把申請資料套進**特約商店同意書**產生 PDF；職工福利行政小組把同意書 PDF（另存在 `store/output/同意書/`）用 Email 附件寄給店家，店家蓋上商店印鑑及代表人簽章後**直接回信**即可，收到後用 `apply_review.py --complete <申請編號>`（`menu.py`「收到店家回信，標記完成」）標記完成；店家仍可在 `apply_status.html` 查詢審核進度（2026-10-28 起網頁上傳與 LINE 回傳停用，見 `sdd5.md` §4.7.2）；職工福利小組核對已蓋章就結案，**本院不用再用印、回傳最終檔案**。**Phase 1、Phase 2、Phase 3 都已部署到正式環境，核心流程用真實資料/真實 LINE 帳號驗收通過**（2026-09-14）；2026-10 起合約書改為同意書（`sdd5.md` §4.5.1），詳見 `sdd5.md` §7 各項勾選狀態。
+
+```mermaid
+flowchart TD
+    A(["店家填寫 apply.html"]) --> B["Cloud Functions apply<br/>欄位驗證、IP 頻率限制"]
+    B --> C[("Firestore storeApplications<br/>狀態 pending")]
+    C --> D["LINE 提醒管理者審查"]
+    D --> E{"apply_review.py 審核<br/>含統一編號查證"}
+    E -- 婉拒 --> F(["rejected"])
+    E -- 核准 --> G["generate_contracts.py<br/>Word 套版產生同意書 PDF"]
+    G --> H["上傳 PDF、回寫下載網址<br/>狀態 contract_ready"]
+    H --> I["職工福利小組用 Email 寄給店家"]
+    I --> J{"店家蓋章後回信？"}
+    J -- 放棄或不受理 --> K(["apply_review.py --abandon<br/>abandoned"])
+    J -- 已回信 --> L["人工核對商店印鑑、代表人簽章"]
+    L --> M["apply_review.py --complete<br/>狀態 completed"]
+    M --> N(["到 Notes 新增店家<br/>再執行 sync_all.py 同步"])
+    O(["店家開 apply_status.html<br/>輸入申請編號與查詢碼"]) -.-> C
+```
 
 ```powershell
 # 部署 apply.html / apply_status.html 到 Ubuntu 網站伺服器
@@ -579,6 +677,19 @@ venv32\Scripts\python.exe store\apply_review.py --find 23456789
 ## 功能七：個人薪資條統計（`payslip/`，見 `sdd6.md`）
 
 從 `hladmin2/medicine/Tzuchi` 上的「電子薪資條」資料庫（`elsPayment.nsf`，View「所有薪資條」）讀出本人所有薪資條（每月薪資條＋獎勵金），整理成 CSV 並畫兩張長條圖。資料庫有讀者欄位，用自己的 Notes ID 只讀得到自己的薪資條。
+
+```mermaid
+flowchart TD
+    A(["payslip/export_payslip.py<br/>需先關閉 Notes 用戶端"]) --> B[("Notes elsPayment.nsf<br/>只讀得到本人薪資條")]
+    B --> C["解析每張薪資條的明細項目"]
+    C --> D["輸出 payslip.csv"]
+    D --> E{"明細加總等於合計？"}
+    E -- 否 --> F["畫面列出不符的年月"]
+    E -- 是 --> G["make_payslip_chart.py"]
+    F --> G
+    H(["只重畫圖<br/>make_payslip_chart.py"]) --> G
+    G --> I(["payslip_monthly.png<br/>payslip_yearly.png"])
+```
 
 ```bash
 # 匯出 CSV，完成後自動畫長條圖（需先關閉 Notes 用戶端）
