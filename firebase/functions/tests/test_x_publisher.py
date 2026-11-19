@@ -1,4 +1,5 @@
 """x_publisher.py（發文到 X）的測試：用假的 HTTP 物件，不連 X"""
+import base64
 import os
 import sys
 
@@ -7,6 +8,7 @@ import requests
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import x_posts
 import x_publisher
 import x_review
 from test_x_posts import Harness
@@ -74,6 +76,20 @@ def test_live_with_image_and_alt(live):
     assert http.calls[3][2]["auth"] is not None
 
 
+def test_stored_image_does_not_connect_to_website(live):
+    http = FakeHttp(image=Resp(500, content=b""))
+    r = x_publisher.post("Hello", "https://site/img.jpg", "A photo.", http=http, image_bytes=b"stored")
+    assert r["ok"] and "GET" not in [c[0] for c in http.calls]
+    upload = next(c for c in http.calls if c[1] == x_publisher.UPLOAD_URL)
+    assert upload[2]["files"] == {"media": b"stored"}
+
+
+def test_stored_image_too_large_does_not_post(live):
+    http = FakeHttp()
+    r = x_publisher.post("Hello", "https://site/img.jpg", "", http=http, image_bytes=b"x" * (5 * 1024 * 1024 + 1))
+    assert r["imageFailed"] and x_publisher.TWEET_URL not in [c[1] for c in http.calls]
+
+
 def test_live_without_image(live):
     http = FakeHttp()
     r = x_publisher.post("Hello", "", "", http=http)
@@ -138,6 +154,64 @@ def test_missing_credentials(monkeypatch):
 def test_unknown_mode(monkeypatch):
     monkeypatch.setenv("X_POST_MODE", "production")
     assert not x_publisher.post("Hello", http=FakeHttp())["ok"]
+
+
+# ── 本機預存的圖片 ─────────────────────────────────────
+def _capture_publish(h):
+    calls = []
+
+    def publish(text, image_url, alt, **kw):
+        calls.append((image_url, kw.get("image_bytes")))
+        return {"ok": True, "tweetId": "T9", "tweetUrl": "https://x.com/i/web/status/T9", "test": False}
+    h.publish = publish
+    return calls
+
+
+def test_publish_uses_stored_image():
+    h = Harness()
+    h.put()
+    x_posts.put_image(h.store, 4740, base64.b64encode(b"jpeg").decode(), "image/jpeg", 0)
+    calls = _capture_publish(h)
+    h.postback(x_review.encode_postback("confirm", 4740, 1, h.press_publish()))
+    assert calls == [("https://x/img.jpg", b"jpeg")]
+
+
+def test_publish_without_stored_image_falls_back_to_url():
+    h = Harness()
+    h.put()
+    calls = _capture_publish(h)
+    h.postback(x_review.encode_postback("confirm", 4740, 1, h.press_publish()))
+    assert calls == [("https://x/img.jpg", None)]
+
+
+def test_no_image_choice_ignores_stored_image():
+    h = Harness()
+    h.put()
+    x_posts.put_image(h.store, 4740, base64.b64encode(b"jpeg").decode(), "image/jpeg", 0)
+    h.publish = lambda text, image_url, alt, **kw: {"ok": False, "imageFailed": True, "error": "x"}
+    msgs = h.postback(x_review.encode_postback("confirm", 4740, 1, h.press_publish()))
+    code = x_review.decode_postback(msgs[1]["template"]["actions"][0]["data"])["code"]
+    calls = _capture_publish(h)
+    h.postback(x_review.encode_postback("confirm", 4740, 1, code))
+    assert calls == [("", None)]
+
+
+@pytest.mark.parametrize("data,ctype,error", [
+    ("not base64!", "image/jpeg", "bad_image_data"),
+    ("", "image/jpeg", "missing_image"),
+    (base64.b64encode(b"x").decode(), "text/html", "bad_content_type"),
+])
+def test_put_image_rejects_bad_input(data, ctype, error):
+    h = Harness()
+    assert x_posts.put_image(h.store, 4740, data, ctype, 0) == {"ok": False, "error": error}
+    assert h.store.images == {}
+
+
+def test_put_image_rejects_oversized_image():
+    h = Harness()
+    data = base64.b64encode(b"x" * (x_posts.MAX_STORED_IMAGE + 1)).decode()
+    assert x_posts.put_image(h.store, 4740, data, "image/jpeg", 0) == {"ok": False, "error": "image_too_large"}
+    assert h.store.images == {}
 
 
 # ── 圖片失敗 → 審核者選擇不附圖發佈 ─────────────────────

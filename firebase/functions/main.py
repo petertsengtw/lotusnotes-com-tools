@@ -18,7 +18,8 @@ Cloud Functions（2nd gen, Python）進入點。sdd3.md §5 存取控制的後�
   admin_update_status        admin-only，本機 apply_review.py 呼叫（sdd5.md §4.8）
   line_webhook                公開，但需驗證 LINE 簽章，店家 LINE 官方帳號 webhook（sdd5.md §4.7）
   admin_put_x_draft          admin-only，本機 x_draft.py 送英文 X 貼文草稿（sdd7.md §4.7）
-  admin_list_x_posts         admin-only，本機 x_draft.py 查草稿狀態、重寫佇列
+  admin_list_x_posts         admin-only，本機 x_draft.py 查草稿狀態、重寫佇列、選文清單
+  admin_x_candidates         admin-only，本機 x_draft.py 送出選文清單、領取已選文章、回報改寫結果
   x_line_webhook             公開，但需驗證 LINE 簽章，管理者通知 bot 的 webhook：審核英文 X 貼文、發文（sdd7.md §4.5）
   admin_x_whoami             admin-only，確認 X 憑證屬於哪個帳號（不發文）
 
@@ -579,7 +580,8 @@ _NOTIFY_SECRETS = ["ADMIN_NOTIFY_LINE_TOKEN", "ADMIN_NOTIFY_LINE_USER_ID"]
 @https_fn.on_request(secrets=["ADMIN_SHARED_SECRET"] + _NOTIFY_SECRETS)
 def admin_put_x_draft(req: https_fn.Request) -> https_fn.Response:
     """action=put（預設）：新草稿或重寫後的新版本，存入 xPosts 並推播審核訊息
-    action=repush：重新推播某篇的審核訊息；expire：設為過期（官網文章下架等）；delete：刪除測試資料"""
+    action=repush：重新推播某篇的審核訊息；expire：設為過期（官網文章下架等）；delete：刪除測試資料；
+    image：本機預存摘要圖片（雲端主機連不上官網）"""
     if not is_authorized(req.headers):
         return _json_response({"ok": False, "error": "unauthorized"}, 401)
     body = req.get_json(silent=True) or {}
@@ -600,6 +602,8 @@ def admin_put_x_draft(req: https_fn.Request) -> https_fn.Response:
         result = x_posts.expire_post(store, joomla_id, now, (body.get("reason") or "").strip() or "本機設為過期")
     elif action == "delete":
         result = x_posts.delete_post(store, joomla_id)
+    elif action == "image":
+        result = x_posts.put_image(store, joomla_id, body.get("data"), body.get("contentType"), now)
     else:
         return _json_response({"ok": False, "error": "bad_action"}, 400)
     return _json_response(result, 200 if result.get("ok") else 400)
@@ -612,7 +616,31 @@ def admin_list_x_posts(req: https_fn.Request) -> https_fn.Response:
         return _json_response({"ok": False, "error": "unauthorized"}, 401)
     store = x_posts.FirestoreStore(_db())
     posts = x_posts.list_posts(store, time.time())
-    return _json_response({"ok": True, "posts": posts, "webhook": store.webhook_info()})
+    return _json_response({"ok": True, "posts": posts, "webhook": store.webhook_info(),
+                           "candidates": store.candidates()})
+
+
+@https_fn.on_request(secrets=["ADMIN_SHARED_SECRET"] + _NOTIFY_SECRETS)
+def admin_x_candidates(req: https_fn.Request) -> https_fn.Response:
+    """選文（sdd7.md §10）。action=offer：送出本梯次標題並推播；claim：領取已選的文章；finish：回報改寫結果"""
+    if not is_authorized(req.headers):
+        return _json_response({"ok": False, "error": "unauthorized"}, 401)
+    body = req.get_json(silent=True) or {}
+    action = body.get("action")
+    store = x_posts.FirestoreStore(_db())
+    now = time.time()
+    if action == "offer":
+        return _json_response(x_posts.offer_candidates(store, body.get("items") or [], now))
+    if action == "claim":
+        return _json_response(x_posts.claim_candidates(store, now))
+    if action == "finish":
+        try:
+            joomla_id = int(body.get("joomlaId"))
+        except (TypeError, ValueError):
+            return _json_response({"ok": False, "error": "missing_joomlaId"}, 400)
+        return _json_response(x_posts.finish_candidate(store, joomla_id, bool(body.get("success")),
+                                                       (body.get("reason") or "").strip(), now))
+    return _json_response({"ok": False, "error": "bad_action"}, 400)
 
 
 # X 發文憑證（OAuth 1.0a 使用者情境，醫院帳號產生），只有 x_line_webhook 與 admin_x_whoami 拿得到

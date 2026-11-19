@@ -339,41 +339,52 @@ venv32\Scripts\python.exe upload_joomla.py --kind diary --resolve 4259AE0F 4697 
 
 ### 英文 X 貼文（`x_draft.py`＋雲端 LINE 審核，見 `sdd7.md`）
 
-把官網**已發佈**（state=1）、最近 14 天內的新聞稿，用 Claude（`claude-opus-5-5`）改寫成英文 X 貼文草稿，送到雲端（`admin_put_x_draft`），由**通知 bot** 推播到 LINE 審核：按【發佈】→ 再按【確定發佈】才發文。**本機程式沒有發文功能，也不持有 X 憑證。** 雲端發文預設是**測試模式**（不連 X，回傳假貼文 ID）；`X_POST_MODE=live` 才真的發文（見下方部署第 4 步）。
+把官網**已發佈**（state=1）、最近 14 天內的新聞稿標題推播到 LINE 讓你選文，選中的文章才用 Claude（`claude-opus-5-5`）改寫成英文 X 貼文草稿，送到雲端（`admin_put_x_draft`），由**通知 bot** 推播到 LINE 審核：按【發佈】→ 再按【確定發佈】才發文。**本機程式沒有發文功能，也不持有 X 憑證。** 雲端發文預設是**測試模式**（不連 X，回傳假貼文 ID）；`X_POST_MODE=live` 才真的發文（見下方部署第 4 步）。
 
 ```powershell
 venv32\Scripts\python.exe x_draft.py --dry-run          # 只列出會處理哪些文章，不呼叫 Claude、不送雲端
-venv32\Scripts\python.exe x_draft.py                    # 最近 14 天、最多 5 篇，送雲端推播審核；也處理 LINE 上的「重寫」
-venv32\Scripts\python.exe x_draft.py --ids 4740 4741    # 指定官網文章（仍須已發佈）；--force 本機已有草稿也重新呼叫 Claude
+venv32\Scripts\python.exe x_draft.py                    # 列出最近 14 天的新文章，用 LINE 推播中文標題讓你選文（不呼叫 Claude）
+venv32\Scripts\python.exe x_draft.py --selected         # 改寫 LINE 上選中的文章與「重寫」要求（排程每 10 分鐘執行）
+venv32\Scripts\python.exe x_draft.py --ids 4740 4741    # 不經選文，直接改寫指定官網文章（仍須已發佈）；--force 本機已有草稿也重新呼叫 Claude
 venv32\Scripts\python.exe x_draft.py --local-only       # 只在本機產生草稿（第一階段的用法）
 venv32\Scripts\python.exe x_draft.py --status           # 雲端所有草稿與狀態
 venv32\Scripts\python.exe x_draft.py --repush 4740      # 重新推播某篇的審核訊息
 venv32\Scripts\python.exe x_draft.py --delete-test 4740 # 刪除雲端測試資料（真的發到 X 的不能刪）
 venv32\Scripts\python.exe x_draft.py --whoami           # 雲端的 X 金鑰屬於哪個帳號、目前是測試或正式模式（不發文）
-venv32\Scripts\python.exe -m unittest test_x_text -v    # 字數與網址檢查的單元測試
+venv32\Scripts\python.exe x_draft.py --sync-images      # 把待審草稿的摘要圖片補存到雲端（不呼叫 Claude）
+venv32\Scripts\python.exe -m unittest test_x_text test_x_draft -v  # 字數、網址與開頭語氣檢查的單元測試
 ```
 
-**目前狀態（2026-11-06）**：
-- ✅ 第一、二階段完成：Claude 產生草稿、LINE 審核（【發佈】→【確定發佈】、修改、退件、重寫、清單）已部署並實測；每週排程已啟用（`.env` 的 `X_DRAFT_ENABLED=1`），下週一起草稿會推到 LINE。
-- ✅ 第三階段程式完成並部署（`x_line_webhook`、`admin_x_whoami`），四組 X 金鑰已設成 secret。
-- ⚠️ **仍是測試模式**（`X_POST_MODE` 未設 `live`），按【確定發佈】不會真的發到 X。
-- ⚠️ `--whoami` 顯示目前的金鑰屬於**個人帳號 @petertsengtw，不是醫院帳號**（開發者帳號是用個人帳號申請的，後台產生的 Access Token 代表申請者本人）。
-- ⚠️ X 開發者帳號**還沒儲值**，正式發文前一定要先在 Developer Console 儲值。
-- 待決定：① 先用 @petertsengtw 當測試帳號實際發一篇，再換醫院帳號；② 用醫院帳號重新申請開發者帳號並重設金鑰；③ 沿用現在的 App，讓醫院帳號授權取得專屬 Access Token（需寫一次性授權程式）。點數跟著開發者帳號走，選 ② 的話現在這個帳號不用儲值。
+**目前狀態（2026-11-19）**：
+- ✅ 第一、二階段完成：Claude 產生草稿、LINE 審核（【發佈】→【確定發佈】、修改、退件、重寫、清單）已部署並實測；每週排程已啟用（`.env` 的 `X_DRAFT_ENABLED=1`）。
+- ✅ 第三階段程式完成並部署（`x_line_webhook`、`admin_x_whoami`），圖片上傳已改用 X API v2。
+- ✅ 四組 X 金鑰已換成**醫院帳號 @hltchos**（用醫院帳號申請的開發者帳號產生），`--whoami` 已確認。
+- ✅ **已是正式模式**（`X_POST_MODE=live`），按【確定發佈】會真的發到 @hltchos；截至 2026-11-19 已發出 9 篇（第一篇官網 4791 沒有附圖，其餘 8 篇走附圖流程）。
+- ✅ 選文、LINE【修改】按鈕、`our team` 語氣都已上線，每 10 分鐘的選文排程已建立。
+- ✅ 雲端主機連不上官網（原因未確認），圖片改由這台電腦預先存到雲端（Firestore `xImages`），發文時從這裡上傳到 X。
+- ⚠️ 2026-11-16 排程沒有產生草稿；已改成執行 `x_draft.py` 前先通過 Portal 認證，待 2026-11-23 排程確認。
+- 下一步：到 @hltchos 確認圖片與 alt text 顯示正常 → 確認個人帳號 @petertsengtw 的舊金鑰已撤銷。
 
-**LINE 上的操作**（只接受 `ADMIN_NOTIFY_LINE_USER_ID` 本人）：按鈕【發佈】【退件】；文字 `OK N`（等同【發佈】）、`修改 N：英文全文`、`重寫 N：指示`、`退件 N：原因`、`清單`。【確定發佈】的確認碼 10 分鐘有效、只能用一次；修改後舊版本的按鈕全部失效；草稿 7 天沒處理會過期；每天最多發 5 篇（`X_MAX_POSTS_PER_DAY`）。
+**LINE 上的操作**（只接受 `ADMIN_NOTIFY_LINE_USER_ID` 本人）：按鈕【發佈】【修改】【退件】（【修改】在手機上會把目前全文預填到輸入框，改好送出即可；電腦版複製 bot 回覆的文字）；文字 `OK N`（等同【發佈】）、`修改 N：英文全文`、`重寫 N：指示`、`退件 N：原因`、`清單`。【確定發佈】的確認碼 10 分鐘有效、只能用一次；修改後舊版本的按鈕全部失效；草稿 7 天沒處理會過期；每日發文上限由 `firebase/functions/.env` 的 `X_MAX_POSTS_PER_DAY` 控制（程式預設 5 篇，目前設定 20 篇），改完要重新部署 `x_line_webhook`。
 
-**每週排程**：`.env` 設 `X_DRAFT_ENABLED=1` 後，`news_daily.py` 在新聞稿、日誌上傳完會執行 `x_draft.py`，週報多一段【英文 X 貼文】（新草稿、重寫、待審數量）；`x_draft.py` 失敗不影響上稿與通知。
+**選文（省 Claude token）**：每梯次先在 LINE 收到編號＋中文標題，只有選中的文章才會呼叫 Claude。回覆 `選 1 3`、`選 1-3`、`全選`、`略過`，`選文` 可重看清單。列過的文章不會在下一梯次重複出現；改寫失敗的可回 `選 N` 再試；超過 14 天的舊文章不會進清單，要用 `x_draft.py --ids` 指定。選完後由這台電腦改寫，所以**電腦要開機並登入**，需要建立一次排程（每 10 分鐘檢查，沒有選文時不呼叫 Claude）：
 
-**雲端部署**（`firebase/functions/`：`x_review.py`、`x_posts.py`、`x_line.py`、`x_publisher.py`、`x_text.py`，測試 `tests/test_x_posts.py`）：
+```powershell
+schtasks /Create /TN "英文X貼文選文改寫" /SC MINUTE /MO 10 /TR "D:\tzuchi_repo\autowork-lotusNotesCOM\venv32\Scripts\pythonw.exe D:\tzuchi_repo\autowork-lotusNotesCOM\x_draft.py --selected" /F
+```
+
+**每週排程**：`.env` 設 `X_DRAFT_ENABLED=1` 後，`news_daily.py` 在新聞稿、日誌上傳完會執行 `x_draft.py` 推播選文清單，週報多一段【英文 X 貼文】（選文篇數、待審數量）；`x_draft.py` 失敗不影響上稿與通知。
+
+**雲端部署**（`firebase/functions/`：`x_review.py`、`x_posts.py`、`x_select.py`、`x_line.py`、`x_publisher.py`、`x_text.py`，測試 `tests/test_x_posts.py`、`tests/test_x_select.py`、`tests/test_x_publisher.py`）：
 1. LINE Developers → 通知 bot（**Agent_Peter**，`@572nyqav`，Provider tzuchi_CheckIn）→ Basic settings 複製 **Channel secret**，設成 secret：`npx firebase-tools@15.30.2 functions:secrets:set NOTIFY_LINE_CHANNEL_SECRET`（`ADMIN_NOTIFY_LINE_TOKEN`／`ADMIN_NOTIFY_LINE_USER_ID` 沿用新申請提醒已設定的）
-2. `npx firebase-tools@15.30.2 deploy --only functions:admin_put_x_draft,functions:admin_list_x_posts,functions:x_line_webhook,functions:admin_x_whoami`
+2. `npx firebase-tools@15.30.2 deploy --only functions:admin_put_x_draft,functions:admin_list_x_posts,functions:admin_x_candidates,functions:x_line_webhook,functions:admin_x_whoami`
 3. LINE Developers → Messaging API：Webhook URL 設成 `https://us-central1-hlwelfare.cloudfunctions.net/x_line_webhook`、按 Verify、**另外打開 Use webhook**（Verify 成功不代表已啟用）；LINE Official Account Manager → 回應設定：改成 Bot 模式、**關閉「自動回應訊息」**（沒關會一直回罐頭訊息）
 4. **接上 X**：在要發文的 X 帳號登入狀態下申請開發者帳號、建立 App。User authentication settings：權限 **Read and write**、Type of App 選 Web App／Automated App or Bot、Callback URI 與 Website 填官網 `https://hlm.tzuchi.com.tw/home`（用不到但必填）。到 Keys and tokens 取 **OAuth 1.0 Keys** 的四組（Bearer Token、OAuth 2.0 Client ID／Secret 都用不到），設成 secret：`X_API_KEY`（API Key）、`X_API_SECRET`（API Key Secret）、`X_ACCESS_TOKEN`、`X_ACCESS_TOKEN_SECRET`。權限要**先**設成 Read and write **再**產生 Access Token；按過 Regenerate 的要重設 secret 並重新部署。部署後用 `x_draft.py --whoami` 確認帳號，無誤再在 `firebase/functions/.env` 加 `X_POST_MODE=live`、重新部署 `x_line_webhook`；正式發文前要先在 Developer Console 儲值
-5. 部署請固定用 `npx firebase-tools@15.30.2`：15.35.0 在分析程式碼階段會失敗（`fetch failed`）；偶爾會卡在「Running on http://127.0.0.1:8081」，超過 1 分鐘就 Ctrl+C 重跑。app 內的終端機看不到 `%APPDATA%\npm`，不能直接用 `firebase` 指令
+5. 設定 secret 與部署都要在 `firebase/` 資料夾執行（在專案根目錄會出現 `No currently active project`）。部署請固定用 `npx firebase-tools@15.30.2`：15.35.0 在分析程式碼階段會失敗（`fetch failed`）；偶爾會卡在「Running on http://127.0.0.1:8081」，超過 1 分鐘就 Ctrl+C 重跑。app 內的終端機看不到 `%APPDATA%\npm`，不能直接用 `firebase` 指令
 
 - 結果存在 `output_x/`（不進 git）：`drafts.json`（每篇草稿與 token 用量）、`review_時間.md`（給人看的審閱檔：英文全文、加權字數、需注意事項、不確定譯名、alt text、費用）、`x_daily.log`
 - 貼文**不附網址**；`x_text.py` 依 X 規則算加權字數（英數 1、中文 2、emoji 2、網址 23），正文預算 270（上限 280 − 餘裕 10），超過或含網址會帶著原因請 Claude 重寫一次
+- 語氣用醫院自己的口吻（`our team`、`our physicians`），不以院名開頭；Claude 仍以院名開頭時會自動重寫一次，還是一樣就標示給審核者
 - 人名、單位譯名照 `x_glossary.json`；表上沒有的，Claude 會列在「不確定譯名」。譯名表初版是程式先填的，`confirmed: false` 的待公共傳播室確認
 - 需要 `.env` 的 `ANTHROPIC_API_KEY`；費用每篇約 US$0.04～0.07（2026-11-06 實測 4 篇共 US$0.215）
 
@@ -601,7 +612,7 @@ venv32\Scripts\python.exe payslip\make_payslip_chart.py
 | `news_dxl.py` | 共用模組：依 DXL 順序解析新聞稿 Body，存圖片並產生 `layout.json`（`query_news.py` 用） |
 | `news_daily.py` | 新聞稿＋日誌自動上稿：擷取 → 上傳 → LINE 通知，排程用（見「功能三」） |
 | `joomla_kinds.py` | 共用設定：新聞稿／日誌各自的 Notes View、本機資料夾、Joomla 分類、圖片資料夾、別名、標題整理規則（`--kind` 用），以及內文略過規則 `SKIP_LINE` |
-| `x_draft.py` | 新聞稿 → 英文 X 貼文草稿（Claude），送雲端由 LINE 審核；也處理重寫、官網下架、狀態查詢（見 `sdd7.md`），本機不會發文 |
+| `x_draft.py` | 新聞稿 → LINE 選文 → 英文 X 貼文草稿（Claude），送雲端由 LINE 審核；也處理重寫、圖片預存、官網下架、狀態查詢（見 `sdd7.md`），本機不會發文（單元測試 `test_x_draft.py`） |
 | `x_text.py` | 共用模組：X 加權字數、網址偵測、組貼文全文（單元測試 `test_x_text.py`） |
 | `x_glossary.json` | 英文 X 貼文的譯名表 |
 | `query_checkin.py` | 查詢指定日期區間的打卡紀錄 |

@@ -104,6 +104,8 @@ def build_x_section(x):
     parts = ["\n【英文 X 貼文】"]
     if x.get("error"):
         parts.append(f"❌ 執行錯誤：{x['error']}")
+    if x.get("offered"):
+        parts.append(f"📋 本梯次 {x['offered']} 篇新聞的標題已推播到 LINE，請回覆編號選擇要改寫的文章")
     if x.get("created"):
         parts.append(f"✅ 新草稿 {len(x['created'])} 篇，已推播到 LINE 待審：")
         parts += [f"・#{a['no']} {a['title']}" for a in x["created"]]
@@ -115,8 +117,8 @@ def build_x_section(x):
     if x.get("failed"):
         parts.append(f"❌ 失敗 {len(x['failed'])} 篇：")
         parts += [f"・{a['title']}：{a['reason']}" for a in x["failed"]]
-    if not (x.get("error") or x.get("created") or x.get("rewritten") or x.get("failed")):
-        parts.append("✔️ 沒有新的英文貼文草稿")
+    if not (x.get("error") or x.get("offered") or x.get("created") or x.get("rewritten") or x.get("failed")):
+        parts.append("✔️ 沒有新的新聞需要選文")
     if not x.get("error"):
         parts.append(f"目前待審 {x.get('pending', 0)} 篇、發佈失敗待處理 {x.get('post_failed', 0)} 篇（在 LINE 回「清單」可查看）")
     return parts

@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import x_posts
 import x_review
+import x_text
 
 REVIEWER = "Ureviewer"
 T0 = 1_800_000_000.0
@@ -17,6 +18,21 @@ T0 = 1_800_000_000.0
 class MemoryStore:
     def __init__(self):
         self.docs = {}
+        self.candidate_doc = {}
+        self.images = {}
+
+    def put_image(self, jid, doc):
+        self.images[str(jid)] = doc
+
+    def image(self, jid):
+        return (self.images.get(str(jid)) or {}).get("data")
+
+    def candidates(self):
+        return copy.deepcopy(self.candidate_doc)
+
+    def mutate_candidates(self, fn):
+        self.candidate_doc = copy.deepcopy(fn(copy.deepcopy(self.candidate_doc)))
+        return copy.deepcopy(self.candidate_doc)
 
     def all(self):
         return [copy.deepcopy(d) for d in self.docs.values()]
@@ -99,7 +115,7 @@ def test_put_creates_and_pushes_review_message():
     msg = h.pushed[0][0]
     assert msg["type"] == "flex"
     labels = [b["action"]["label"] for b in msg["contents"]["footer"]["contents"]]
-    assert labels == ["發佈", "退件"]
+    assert labels == ["發佈", "修改", "退件"]
 
 
 def test_put_twice_does_not_duplicate():
@@ -123,9 +139,78 @@ def test_over_length_draft_has_no_publish_button_and_cannot_publish():
     h = Harness()
     h.put(text="a" * 300)
     labels = [b["action"]["label"] for b in h.pushed[0][0]["contents"]["footer"]["contents"]]
-    assert labels == ["退件"]
+    assert labels == ["修改", "退件"]
     msgs = h.postback(x_review.encode_postback("publish", 4740, 1))
     assert "不能發佈" in msgs[0]["text"]
+
+
+# ── 【修改】按鈕 ───────────────────────────────────────
+def edit_action(message):
+    return next(b["action"] for b in message["contents"]["footer"]["contents"] if b["action"]["label"] == "修改")
+
+
+def test_edit_button_prefills_current_text():
+    h = Harness()
+    h.put()
+    action = edit_action(h.pushed[0][0])
+    assert action["inputOption"] == "openKeyboard"
+    assert action["fillInText"] == "修改 1：Hualien Tzu Chi Hospital hosted a forum."
+    assert x_review.decode_postback(action["data"])["action"] == "edit"
+
+
+def test_edit_button_never_exceeds_line_limit():
+    h = Harness()
+    h.put(text="a" * 400)
+    assert edit_action(h.pushed[0][0])["fillInText"] == "修改 1："
+
+
+def test_longest_valid_post_is_fully_prefilled():
+    h = Harness()
+    text = "a" * x_text.MAX_WEIGHTED_LENGTH
+    h.put(text=text)
+    assert edit_action(h.pushed[0][0])["fillInText"] == f"修改 1：{text}"
+
+
+def test_edit_button_replies_copyable_text_and_changes_nothing():
+    h = Harness()
+    h.put()
+    before = doc_of(h)
+    msgs = h.postback(x_review.encode_postback("edit", 4740, 1))
+    assert msgs[1]["text"] == "修改 1：Hualien Tzu Chi Hospital hosted a forum."
+    assert doc_of(h) == before and h.posts == []
+
+
+def test_prefilled_text_can_be_sent_back_as_new_version():
+    h = Harness()
+    h.put()
+    fill = edit_action(h.pushed[0][0])["fillInText"]
+    h.text(fill.replace("a forum", "an international forum"))
+    d = doc_of(h)
+    assert d["currentVersion"] == 2 and "international forum" in x_review.current(d)["text"]
+    assert h.posts == []
+
+
+def test_edit_button_on_old_version_is_rejected():
+    h = Harness()
+    h.put()
+    h.text("修改 1：A corrected post.")
+    msgs = h.postback(x_review.encode_postback("edit", 4740, 1))
+    assert "不是最新版本" in msgs[0]["text"]
+
+
+def test_edit_button_after_rejection_is_refused():
+    h = Harness()
+    h.put()
+    h.text("退件 1：測試")
+    msgs = h.postback(x_review.encode_postback("edit", 4740, 1))
+    assert "不能修改" in msgs[0]["text"]
+
+
+def test_edit_button_ignored_for_non_reviewer():
+    h = Harness()
+    h.put()
+    h.postback(x_review.encode_postback("edit", 4740, 1), user="Ustranger")
+    assert h.replies == []
 
 
 def test_url_in_draft_blocks_publish():

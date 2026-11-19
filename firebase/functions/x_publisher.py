@@ -8,7 +8,8 @@ X_POST_MODE（firebase/functions/.env）：
 憑證（Cloud Functions secret）：X_API_KEY、X_API_SECRET（App 的 Consumer Keys）、
 X_ACCESS_TOKEN、X_ACCESS_TOKEN_SECRET（醫院帳號的 Access Token，需用 Read and write 權限產生）
 
-流程：讀官網上的摘要圖片 → 上傳到 X（v2 media/upload）→ 設 alt text（v2 media/metadata）
+流程：取得摘要圖片（優先用本機預先存到雲端的那份；雲端主機連不上官網）
+→ 上傳到 X（v2 media/upload）→ 設 alt text（v2 media/metadata）
 → 發文（v2 POST /2/tweets）。圖片讀取或上傳失敗時**不發文**，回傳 image_failed，
 由審核者決定要不要改成不附圖發佈（不自動降級）。alt text 設定失敗不擋發文，只在回覆中註明。
 """
@@ -59,13 +60,16 @@ def whoami(http=requests) -> dict:
     return {"ok": True, "id": d.get("id"), "username": d.get("username"), "name": d.get("name")}
 
 
-def _upload_image(auth, image_url: str, http) -> str:
-    img = http.get(image_url, timeout=TIMEOUT)
-    if img.status_code != 200:
-        raise RuntimeError(f"讀取官網圖片失敗 HTTP {img.status_code}")
-    if len(img.content) > MAX_IMAGE_BYTES:
-        raise RuntimeError(f"圖片 {len(img.content) // 1024} KB 超過 X 上限 5 MB")
-    resp = http.post(UPLOAD_URL, auth=auth, files={"media": img.content},
+def _upload_image(auth, image_url: str, http, image_bytes: bytes | None = None) -> str:
+    content = image_bytes
+    if content is None:
+        img = http.get(image_url, timeout=TIMEOUT)
+        if img.status_code != 200:
+            raise RuntimeError(f"讀取官網圖片失敗 HTTP {img.status_code}")
+        content = img.content
+    if len(content) > MAX_IMAGE_BYTES:
+        raise RuntimeError(f"圖片 {len(content) // 1024} KB 超過 X 上限 5 MB")
+    resp = http.post(UPLOAD_URL, auth=auth, files={"media": content},
                      data={"media_category": "tweet_image"}, timeout=TIMEOUT)
     if resp.status_code not in (200, 201):
         raise RuntimeError(f"上傳圖片到 X 失敗 {_error(resp)}")
@@ -75,8 +79,9 @@ def _upload_image(auth, image_url: str, http) -> str:
     return media_id
 
 
-def post(text: str, image_url: str = "", alt_text: str = "", http=requests) -> dict:
-    """回傳 {"ok", "tweetId", "tweetUrl", "test", "error", "imageFailed", "altFailed"}"""
+def post(text: str, image_url: str = "", alt_text: str = "", http=requests, image_bytes: bytes | None = None) -> dict:
+    """image_bytes：雲端預存的圖片，有的話就不連官網。
+    回傳 {"ok", "tweetId", "tweetUrl", "test", "error", "imageFailed", "altFailed"}"""
     if mode() == "test":
         print(f"x_publisher TEST post ({len(text)} chars, image={'yes' if image_url else 'no'}): {text[:80]}")
         return {"ok": True, "tweetId": f"TEST-{int(time.time())}", "tweetUrl": "", "test": True}
@@ -92,7 +97,7 @@ def post(text: str, image_url: str = "", alt_text: str = "", http=requests) -> d
     alt_failed = ""
     if image_url:
         try:
-            media_id = _upload_image(auth, image_url, http)
+            media_id = _upload_image(auth, image_url, http, image_bytes)
         except Exception as e:
             # 還沒發文，不會有重複發文的問題；交給審核者決定要不要不附圖發佈
             return {"ok": False, "imageFailed": True, "error": str(e)[:300]}

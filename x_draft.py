@@ -2,7 +2,7 @@
 新聞稿 → 英文 X 貼文草稿（sdd7.md）
 
 挑出官網「已發佈」（state=1）、發佈日在最近 N 天內、雲端還沒有草稿的新聞稿，
-用 Claude 改寫成英文貼文，檢查 X 加權字數與網址後：
+先用 LINE 列出中文標題讓審核者選文，只有選中的文章才用 Claude 改寫成英文貼文，檢查 X 加權字數與網址後：
   - 送到雲端（admin_put_x_draft），雲端存進 Firestore 並用通知 bot 推播 LINE 審核訊息
   - 本機留一份 output_x/drafts.json 與給人看的 output_x/review_時間.md
 每次執行也會：處理 LINE 上「重寫 N」的要求；把官網已下架文章的草稿設為過期；
@@ -11,15 +11,17 @@
 本程式沒有任何發文到 X 的功能，也不持有 X 憑證——發文只能在 LINE 上按【發佈】【確定發佈】。
 
 用法：
-  venv32\\Scripts\\python.exe x_draft.py                  最近 14 天、最多 5 篇，送雲端審核
-  venv32\\Scripts\\python.exe x_draft.py --ids 4740 4741  只處理指定的官網文章（仍須已發佈）
+  venv32\\Scripts\\python.exe x_draft.py                  列出最近 14 天的新文章，用 LINE 推播標題讓審核者選文
+  venv32\\Scripts\\python.exe x_draft.py --selected       改寫 LINE 上選中的文章與「重寫」要求（排程每 10 分鐘執行）
+  venv32\\Scripts\\python.exe x_draft.py --ids 4740 4741  不經選文，直接改寫指定的官網文章（仍須已發佈）
   venv32\\Scripts\\python.exe x_draft.py --dry-run        只列出會處理哪些文章，不呼叫 Claude、不送雲端
   venv32\\Scripts\\python.exe x_draft.py --local-only     只在本機產生草稿，不送雲端
   venv32\\Scripts\\python.exe x_draft.py --status         列出雲端所有草稿與狀態
+  venv32\\Scripts\\python.exe x_draft.py --sync-images    把待審草稿的摘要圖片補存到雲端（不呼叫 Claude）
   --repush ID  重新推播某篇的審核訊息；--delete-test ID  刪除雲端的測試資料（真的發到 X 的不能刪）
   --days N  回溯天數；--limit N  本次最多幾篇；--force  本機已有草稿也重新呼叫 Claude
 """
-import os, sys, json, re, base64, argparse, urllib3
+import os, io, sys, json, re, base64, argparse, urllib3
 from datetime import datetime, timedelta
 
 import requests
@@ -50,6 +52,8 @@ PRICE_IN, PRICE_OUT = 4.00, 20.00          # 美元／每百萬 token（Opus 5.5
 USE_HASHTAGS = os.getenv("X_USE_HASHTAGS", "0") == "1"   # hashtag 政策未定（sdd7 §9），先不附，只記錄建議
 LOOKBACK_DAYS = int(os.getenv("X_DRAFT_LOOKBACK_DAYS", "14"))
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_STORED_IMAGE = 950_000                 # 同 x_posts.MAX_STORED_IMAGE（Firestore 單一文件上限 1 MiB）
+HOSPITAL_OPENING = re.compile(r"^\W*(?:the\s+)?(?:hualien\s+tzu\s+chi|tzu\s+chi\s+hospital)\b", re.IGNORECASE)
 IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp"}
 
 JOOMLA_URL = os.getenv("JOOMLA_URL", "").rstrip("/")
@@ -82,10 +86,13 @@ Accuracy comes first. This is a hospital speaking in public, and medical errors 
 - Use only facts stated in the release. Do not add numbers, dates, outcomes, comparisons ("first in Taiwan", "most advanced") or medical claims that the release does not state. If the release says something is a first or a record, you may say so, attributed as the release does.
 - Keep medical statements as cautious as the original. Do not turn "may help" into "cures" or present a single case as a general result.
 - Patient privacy: never add details that could identify a patient. Keep patients as anonymous as the release keeps them, or more so (e.g. "an 8-year-old girl" is fine if the release says it; do not add names, villages or schools).
-- Use the glossary below for every name it covers, exactly as written there. For any person, department, organization or program not in the glossary, use a reasonable rendering and list it in uncertain_terms. For Taiwanese personal names not in the glossary, use the common Wade-Giles-style romanization with given-name hyphenation (e.g. 陳偉德 → Chen Wei-te) and list it.
+- Use the glossary below for every name it covers, exactly as written there, except the hospital's own name, which follows the voice rules under Style. For any person, department, organization or program not in the glossary, use a reasonable rendering and list it in uncertain_terms. For Taiwanese personal names not in the glossary, use the common Wade-Giles-style romanization with given-name hyphenation (e.g. 陳偉德 → Chen Wei-te) and list it.
 
 Style:
-- Third person, news tone, plain and warm. No hype words, no exclamation-mark chains, no emoji.
+- News tone, plain and warm, in the hospital's own voice. No hype words, no exclamation-mark chains, no emoji.
+- The post appears under the hospital's own account, so readers already see its name. Refer to the hospital in the first person plural: "our team", "our geriatrics team", "our physicians", "our Superintendent". Use "our" only for the hospital's own people and work; name partners and other organizations normally.
+- Never begin the post with the hospital's name. Avoid "Hualien Tzu Chi Hospital" altogether unless a sentence would be unclear without it, and then use it at most once, later in the post.
+- Open with the news itself: the result, a striking fact, the people who benefit, or a question. Do not begin every post with "Our team"; vary how posts start.
 - Lead with what happened and why it matters to people; skip ceremony details and long title lists unless they are the news.
 - Usually 2–3 sentences. Shorter is better than crowded.
 - Never include a URL, web address, domain name (anything like example.com), @mention, or phrases that depend on a link such as "read more", "link below" or "see our website". Hashtags go only in the hashtags field, never in post_text.
@@ -245,9 +252,22 @@ def call_claude(client, system, user_content):
     return resp.parsed_output, usage
 
 
-def generate(client, system, cand, rewrite=None):
-    """產生一篇草稿；正文超過預算或含網址時帶著原因重試一次
-    rewrite：LINE 上「重寫 N：指示」→ {"previous": 目前版本全文, "instruction": 指示}"""
+def starts_with_hospital(text):
+    """貼文是否以院名開頭（帳號名稱已經顯示院名，開頭再寫一次既重複又佔字數）"""
+    return bool(HOSPITAL_OPENING.match(text or ""))
+
+
+def recent_openings(drafts, exclude_id=None, limit=5):
+    """最近幾篇草稿的開頭，提供給 Claude 避免連續用類似的寫法"""
+    rows = [d for key, d in drafts.items() if d.get("post_text") and str(key) != str(exclude_id)]
+    rows.sort(key=lambda d: d.get("created_at", ""), reverse=True)
+    return [" ".join(d["post_text"].split()[:8]) for d in rows[:limit]]
+
+
+def generate(client, system, cand, rewrite=None, recent=()):
+    """產生一篇草稿；正文超過預算、含網址或以院名開頭時帶著原因重試一次
+    rewrite：LINE 上「重寫 N：指示」→ {"previous": 目前版本全文, "instruction": 指示}
+    recent：最近幾篇的開頭，要求這篇換一種寫法"""
     e, attrs = cand["entry"], cand["attrs"]
     folder = os.path.join(KIND["output_dir"], e["folder"])
     blocks = load_json(os.path.join(folder, "layout.json"), None)
@@ -263,6 +283,9 @@ def generate(client, system, cand, rewrite=None):
                  f"Budget for post_text: {budget} weighted characters. "
                  + ("The first photo of the article is attached; write image_alt_text for it."
                     if image else "No photo is attached; leave image_alt_text empty."))
+    if recent:
+        base_text += ("\n\nRecent posts on this account opened like this. Use a clearly different opening:\n"
+                      + "\n".join(f"- {line}..." for line in recent))
     if rewrite:
         base_text += (f"\n\nThe reviewer asked for a rewrite of the current draft:\n{rewrite['previous']}\n\n"
                       "Reviewer's instruction (in Chinese; follow it as long as it does not conflict with the "
@@ -284,16 +307,22 @@ def generate(client, system, cand, rewrite=None):
         n = x_text.weighted_length(draft.post_text)
         urls = [u for _, _, u in x_text.find_urls(draft.post_text)]
         problems = ([f"正文 {n} 超過預算 {budget}"] if n > budget else []) + [f"含網址 {u}" for u in urls]
-        if not problems:
+        opens_with_name = starts_with_hospital(draft.post_text)
+        if not problems and not opens_with_name:
             break
         if attempt == 1:
-            log(f"  {cand['joomla_id']} 第 1 次不合格（{'；'.join(problems)}），重試")
+            reasons = problems + (["以院名開頭"] if opens_with_name else [])
+            log(f"  {cand['joomla_id']} 第 1 次不合格（{'；'.join(reasons)}），重試")
             fix = (f"\n\nYour previous draft was:\n{draft.post_text}\n\nIt is not acceptable: "
                    + ("; ".join(([f"its weighted length is {n}, it must be at most {budget}"] if n > budget else [])
-                                + [f"it contains a link-like text '{u}'" for u in urls]))
+                                + [f"it contains a link-like text '{u}'" for u in urls]
+                                + (["it begins with the hospital's name; open with the news itself and say "
+                                    "'our team' if the hospital must be mentioned"] if opens_with_name else [])))
                    + ". Write a new draft that fixes this.")
             content = content[:-1] + [{"type": "text", "text": base_text + fix}]
 
+    # 開頭是寫作風格問題，不擋發佈，只提醒審核者
+    flags = list(draft.sensitive_flags) + (["開頭仍是院名，建議用【修改】調整"] if opens_with_name else [])
     hashtags = [h.lstrip("#").strip() for h in draft.hashtags if h.strip()][:2]
     full = x_text.compose_post(draft.post_text, hashtags if USE_HASHTAGS else [])
     final_problems = x_text.check_post(full)
@@ -309,7 +338,7 @@ def generate(client, system, cand, rewrite=None):
         "hashtags_suggested": hashtags,
         "image_alt_text": draft.image_alt_text if image else "",
         "uncertain_terms": [t.model_dump() for t in draft.uncertain_terms],
-        "sensitive_flags": draft.sensitive_flags,
+        "sensitive_flags": flags,
         "usage": usages,
     }
 
@@ -356,8 +385,29 @@ def cloud_list(with_webhook=False):
     return (data["posts"], data.get("webhook") or {}) if with_webhook else data["posts"]
 
 
-def cloud_call(payload):
-    r = requests.post(f"{CLOUD_URL}/admin_put_x_draft", headers=CLOUD_HEADERS, json=payload, timeout=60, verify=False)
+def cloud_state():
+    """雲端現況：草稿（posts）、選文清單（candidates）"""
+    r = requests.get(f"{CLOUD_URL}/admin_list_x_posts", headers=CLOUD_HEADERS, timeout=60, verify=False)
+    r.raise_for_status()
+    return r.json()
+
+
+def cloud_state_with_portal():
+    """每 10 分鐘的排程可能遇到院內 Portal 認證過期：連不上就登入一次再試"""
+    try:
+        return cloud_state()
+    except (requests.RequestException, ValueError):
+        from auto_checkin import portal_login
+        portal_login()
+        return cloud_state()
+
+
+def cloud_candidates(payload):
+    return cloud_call(payload, "admin_x_candidates")
+
+
+def cloud_call(payload, endpoint="admin_put_x_draft"):
+    r = requests.post(f"{CLOUD_URL}/{endpoint}", headers=CLOUD_HEADERS, json=payload, timeout=60, verify=False)
     try:
         data = r.json()
     except ValueError:
@@ -365,6 +415,45 @@ def cloud_call(payload):
     if r.status_code != 200 or not data.get("ok"):
         raise RuntimeError(f"雲端回應 {r.status_code}：{data.get('error') or r.text[:200]}")
     return data
+
+
+def shrink_image(content):
+    """超過雲端可存的大小時縮圖並轉成 JPEG"""
+    from PIL import Image
+    image = Image.open(io.BytesIO(content)).convert("RGB")
+    for side, quality in ((2048, 85), (1600, 80), (1280, 75), (1024, 70)):
+        resized = image.copy()
+        resized.thumbnail((side, side))
+        buffer = io.BytesIO()
+        resized.save(buffer, "JPEG", quality=quality)
+        if buffer.tell() <= MAX_STORED_IMAGE:
+            return buffer.getvalue()
+    raise RuntimeError("縮圖後仍超過雲端可存的大小")
+
+
+def store_image(joomla_id, image_url):
+    """把官網的摘要圖片存到雲端：雲端主機連不上官網，發文時要用這一份"""
+    resp = requests.get(image_url, timeout=30, verify=False)
+    resp.raise_for_status()
+    content, content_type = resp.content, resp.headers.get("content-type", "").split(";")[0].strip()
+    if not content_type.startswith("image/"):
+        raise RuntimeError(f"官網回傳的不是圖片（{content_type or '沒有類型'}）")
+    if len(content) > MAX_STORED_IMAGE:
+        content, content_type = shrink_image(content), "image/jpeg"
+    cloud_call({"action": "image", "joomlaId": int(joomla_id), "contentType": content_type,
+                "data": base64.b64encode(content).decode()})
+    return len(content)
+
+
+def send_draft(cand, r, rewrite=False):
+    """草稿送雲端前先存圖片；圖片失敗不擋草稿，發文時會由審核者決定要不要不附圖"""
+    image_url = intro_image_url(cand["attrs"])
+    if image_url and r["status"] != "generation_failed":
+        try:
+            store_image(cand["joomla_id"], image_url)
+        except Exception as ex:
+            log(f"  {cand['joomla_id']} 圖片存到雲端失敗：{type(ex).__name__}: {ex}")
+    return cloud_call(draft_payload(cand, r, rewrite=rewrite))
 
 
 def draft_payload(cand, r, rewrite=False):
@@ -406,7 +495,8 @@ def main():
     parser = argparse.ArgumentParser(description="新聞稿 → 英文 X 貼文草稿（送雲端由 LINE 審核；本程式不會發文）")
     parser.add_argument("--ids", nargs="+", help="只處理這些官網文章 ID（仍須已發佈）")
     parser.add_argument("--days", type=int, default=LOOKBACK_DAYS, help=f"回溯天數（預設 {LOOKBACK_DAYS}）")
-    parser.add_argument("--limit", type=int, default=5, help="本次最多處理幾篇（預設 5）")
+    parser.add_argument("--limit", type=int, default=None, help="本次最多處理幾篇（--local-only 預設 5，其他預設不限）")
+    parser.add_argument("--selected", action="store_true", help="改寫 LINE 上選中的文章與「重寫」要求；沒有要處理的就直接結束")
     parser.add_argument("--force", action="store_true", help="本機已有草稿也重新呼叫 Claude")
     parser.add_argument("--dry-run", action="store_true", help="只列出會處理哪些文章，不呼叫 Claude、不送雲端")
     parser.add_argument("--local-only", action="store_true", help="只在本機產生草稿，不送雲端")
@@ -414,10 +504,15 @@ def main():
     parser.add_argument("--repush", metavar="ID", help="重新推播某篇（官網文章 ID）的 LINE 審核訊息")
     parser.add_argument("--delete-test", metavar="ID", help="刪除雲端某篇的測試資料")
     parser.add_argument("--whoami", action="store_true", help="確認雲端的 X 憑證屬於哪個帳號、目前是測試或正式模式（不發文）")
+    parser.add_argument("--sync-images", action="store_true", help="把待審草稿的摘要圖片補存到雲端（不呼叫 Claude）")
     args = parser.parse_args()
     os.makedirs(OUT_DIR, exist_ok=True)
+    if args.local_only and args.limit is None:
+        args.limit = 5
 
     use_cloud = not args.local_only
+    selected_mode = args.selected and use_cloud
+    offer_mode = use_cloud and not args.ids and not selected_mode   # 預設只列標題讓人選文，不呼叫 Claude
     if use_cloud and not (CLOUD_URL and CLOUD_HEADERS["X-Admin-Secret"]):
         log("錯誤：.env 缺少 STORE_AUTH_FUNCTIONS_BASE_URL／ADMIN_SHARED_SECRET（或改用 --local-only）")
         return 1
@@ -450,6 +545,18 @@ def main():
         else:
             print("\nLINE webhook：還沒收到過任何事件")
         return 0
+    if args.sync_images:
+        failed = 0
+        targets = [p for p in cloud_list() if p.get("status") in ("pending", "post_failed") and p.get("imageUrl")]
+        for p in targets:
+            try:
+                size = store_image(p["joomlaId"], p["imageUrl"])
+                log(f"#{p.get('shortNo')} {p['joomlaId']} 圖片已存到雲端（{size // 1024} KB）")
+            except Exception as ex:
+                failed += 1
+                log(f"#{p.get('shortNo')} {p['joomlaId']} 圖片存到雲端失敗：{type(ex).__name__}: {ex}")
+        log(f"補存圖片完成：成功 {len(targets) - failed} 篇、失敗 {failed} 篇")
+        return 1 if failed else 0
     if args.repush or args.delete_test:
         action, jid = ("repush", args.repush) if args.repush else ("delete", args.delete_test)
         try:
@@ -460,26 +567,32 @@ def main():
             log(f"{jid} {action} 失敗：{ex}")
             return 1
 
-    summary = {"run_at": NOW(), "error": None, "created": [], "rewritten": [], "failed": [], "expired": [],
-               "pending": 0, "post_failed": 0}
+    summary = {"run_at": NOW(), "error": None, "offered": 0, "created": [], "rewritten": [], "failed": [],
+               "expired": [], "pending": 0, "post_failed": 0}
 
     def finish(code):
-        if not args.dry_run and use_cloud:
+        if not args.dry_run and use_cloud and not selected_mode:   # 週報只看每週排程的結果
             save_json(LAST_RUN, summary)
         return code
 
     # 1. 雲端現況（順便讓雲端把 7 天沒處理的設為過期）
-    posts = []
+    posts, candidate_doc = [], {}
     if use_cloud:
         try:
-            posts = cloud_list()
+            state = cloud_state_with_portal() if selected_mode else cloud_state()
+            posts, candidate_doc = state["posts"], state.get("candidates") or {}
         except Exception as ex:
             summary["error"] = f"連不到雲端：{ex}"
             log(summary["error"])
             return finish(1)
 
+    queued = [i for i in candidate_doc.get("items") or [] if i.get("state") in ("selected", "generating")]
+    rewrites = [p for p in posts if p.get("status") == "rewrite_requested"]
+    if selected_mode and not queued and not rewrites:
+        return 0                            # 每 10 分鐘執行一次，沒事就安靜結束
+
     # 2. 官網已下架的文章，未結案的草稿設為過期（sdd7 §6）
-    if use_cloud and not args.dry_run:
+    if use_cloud and not args.dry_run and not selected_mode:
         for p in posts:
             if p.get("status") not in ACTIVE or p.get("status") == "posting":
                 continue
@@ -494,20 +607,41 @@ def main():
 
     # 3. 挑出新文章
     cloud_ids = {int(p["joomlaId"]) for p in posts} if use_cloud else None
-    picked, skipped = find_candidates(args, cloud_ids)
-    rewrites = [p for p in posts if p.get("status") == "rewrite_requested"]
+    picked, skipped = ([], []) if selected_mode else find_candidates(args, cloud_ids)
     for jid, why in skipped:
         log(f"略過 {jid}：{why}")
-    log(f"要產生草稿：{len(picked)} 篇；重寫要求：{len(rewrites)} 篇" + ("（dry-run）" if args.dry_run else ""))
-    for c in picked:
-        log(f"  {c['joomla_id']} {c['publish_up']} {c['attrs']['title'].strip()}")
+
+    # 預設流程：只把標題送到 LINE 讓審核者選文，這一步不呼叫 Claude
+    if offer_mode:
+        seen = {int(i) for i in candidate_doc.get("offeredIds") or []}
+        offers = [c for c in picked if c["joomla_id"] not in seen]
+        picked = []
+        log(f"列入選文清單：{len(offers)} 篇；已選待改寫：{len(queued)} 篇；重寫要求：{len(rewrites)} 篇"
+            + ("（dry-run）" if args.dry_run else ""))
+        for c in offers:
+            log(f"  {c['joomla_id']} {c['publish_up']} {c['attrs']['title'].strip()}")
+        if offers and not args.dry_run:
+            try:
+                res = cloud_candidates({"action": "offer", "items": [
+                    {"joomlaId": c["joomla_id"], "title": c["attrs"]["title"].strip(), "publishUp": c["publish_up"]}
+                    for c in offers]})
+                summary["offered"] = res.get("offered", 0)
+                log(f"選文清單已推播到 LINE：{summary['offered']} 篇")
+            except Exception as ex:
+                summary["error"] = f"選文清單送出失敗：{ex}"
+                log(summary["error"])
+    else:
+        log(f"要產生草稿：{len(picked)} 篇；已選待改寫：{len(queued)} 篇；重寫要求：{len(rewrites)} 篇"
+            + ("（dry-run）" if args.dry_run else ""))
+        for c in picked:
+            log(f"  {c['joomla_id']} {c['publish_up']} {c['attrs']['title'].strip()}")
 
     client = None
     drafts = load_json(DRAFTS, {})
     results = []
     reuse_keys = ("status", "problems", "title", "has_image", "post_text", "full_text", "weighted",
                   "hashtags_suggested", "image_alt_text", "uncertain_terms", "sensitive_flags")
-    needs_claude = rewrites or any(args.force or str(c["joomla_id"]) not in drafts
+    needs_claude = rewrites or queued or any(args.force or str(c["joomla_id"]) not in drafts
                                    or drafts[str(c["joomla_id"])].get("status") == "generation_failed"
                                    for c in picked)
     if not args.dry_run and needs_claude:
@@ -518,23 +652,29 @@ def main():
         client = anthropic.Anthropic()
     system = SYSTEM_PROMPT.format(glossary=glossary_text())
 
-    # 4. 新草稿：本機已有（例如第一階段產生過）就沿用，不重新呼叫 Claude
+    def draft_for(c):
+        """本機已有草稿（例如上次送雲端失敗）就沿用，不重新呼叫 Claude"""
+        jid = c["joomla_id"]
+        local = drafts.get(str(jid))
+        if local and not args.force and local.get("status") != "generation_failed":
+            r = {k: local[k] for k in reuse_keys}
+            r["usage"] = []
+            log(f"  {jid} 沿用本機草稿（不呼叫 Claude）")
+            return r
+        r = generate(client, system, c, recent=recent_openings(drafts, jid))
+        drafts[str(jid)] = {**r, "joomla_id": jid, "unid": c["unid"], "publish_up": c["publish_up"],
+                            "image_url": intro_image_url(c["attrs"]), "created_at": NOW()}
+        save_json(DRAFTS, drafts)
+        results.append({"cand": c, "result": r})
+        return r
+
+    # 4. 指定文章（--ids、--local-only）
     for c in ([] if args.dry_run else picked):
         jid = c["joomla_id"]
         try:
-            local = drafts.get(str(jid))
-            if local and not args.force and local.get("status") != "generation_failed":
-                r = {k: local[k] for k in reuse_keys}
-                r["usage"] = []
-                log(f"  {jid} 沿用本機草稿（不呼叫 Claude）")
-            else:
-                r = generate(client, system, c)
-                drafts[str(jid)] = {**r, "joomla_id": jid, "unid": c["unid"], "publish_up": c["publish_up"],
-                                    "image_url": intro_image_url(c["attrs"]), "created_at": NOW()}
-                save_json(DRAFTS, drafts)
-                results.append({"cand": c, "result": r})
+            r = draft_for(c)
             if use_cloud:
-                res = cloud_call(draft_payload(c, r))
+                res = send_draft(c, r)
                 if res.get("result") == "created":
                     summary["created"].append({"id": jid, "no": res.get("shortNo"), "title": r["title"],
                                                "status": res.get("status")})
@@ -544,8 +684,42 @@ def main():
             summary["failed"].append({"id": jid, "title": c["attrs"]["title"].strip(), "reason": str(ex)[:200]})
             log(f"  {jid} 失敗：{type(ex).__name__}: {ex}")
 
-    # 5. LINE 上「重寫 N」的要求
     checklist = load_json(KIND["checklist"], {})
+
+    # 4-1. LINE 上選中的文章：先向雲端領取，同一篇不會被重複改寫
+    claimed = []
+    if use_cloud and queued and not args.dry_run:
+        try:
+            claimed = cloud_candidates({"action": "claim"}).get("claimed") or []
+        except Exception as ex:
+            summary["error"] = f"領取選文失敗：{ex}"
+            log(summary["error"])
+    for item in claimed:
+        jid, title = int(item["joomlaId"]), item.get("title", "")
+        try:
+            if jid not in cloud_ids:
+                c = candidate_for(jid, checklist)
+                if c is None:
+                    raise RuntimeError("本機 checklist 或官網找不到這篇")
+                if c["attrs"].get("state") != 1:
+                    raise RuntimeError(f"官網文章目前不是發佈狀態（state={c['attrs'].get('state')}）")
+                r = draft_for(c)
+                res = send_draft(c, r)
+                if res.get("result") == "created":
+                    summary["created"].append({"id": jid, "no": res.get("shortNo"), "title": r["title"],
+                                               "status": res.get("status")})
+                log(f"  {jid} 選文改寫完成：{r['status']}，已送雲端並推播")
+            cloud_candidates({"action": "finish", "joomlaId": jid, "success": True})
+        except Exception as ex:
+            reason = str(ex)[:200]
+            summary["failed"].append({"id": jid, "title": title, "reason": reason})
+            log(f"  {jid} 選文改寫失敗：{type(ex).__name__}: {ex}")
+            try:
+                cloud_candidates({"action": "finish", "joomlaId": jid, "success": False, "reason": reason})
+            except Exception as ex2:
+                log(f"  {jid} 回報改寫失敗時出錯：{ex2}")
+
+    # 5. LINE 上「重寫 N」的要求
     for p in ([] if args.dry_run else rewrites):
         jid = p["joomlaId"]
         try:
@@ -555,13 +729,14 @@ def main():
             versions = p.get("versions") or []
             previous = x_text.compose_post(versions[-1]["text"], versions[-1].get("hashtags") or []) if versions else ""
             r = generate(client, system, c, rewrite={"previous": previous,
-                                                     "instruction": p.get("rewriteInstruction", "")})
+                                                     "instruction": p.get("rewriteInstruction", "")},
+                         recent=recent_openings(drafts, jid))
             drafts[str(jid)] = {**r, "joomla_id": jid, "unid": c["unid"], "publish_up": c["publish_up"],
                                 "image_url": intro_image_url(c["attrs"]), "created_at": NOW(),
                                 "rewrite_instruction": p.get("rewriteInstruction", "")}
             save_json(DRAFTS, drafts)
             results.append({"cand": c, "result": r})
-            cloud_call(draft_payload(c, r, rewrite=True))
+            send_draft(c, r, rewrite=True)
             summary["rewritten"].append({"id": jid, "no": p.get("shortNo"), "title": r["title"]})
             log(f"  {jid} 重寫完成（{p.get('rewriteInstruction', '')}），已送雲端並推播")
         except Exception as ex:
@@ -572,7 +747,7 @@ def main():
         log(f"審閱檔：{write_review(results)}")
 
     # 6. 目前待審數量（週報用）
-    if use_cloud and not args.dry_run:
+    if use_cloud and not args.dry_run and not selected_mode:
         try:
             posts = cloud_list()
             summary["pending"] = sum(1 for p in posts
@@ -580,7 +755,7 @@ def main():
             summary["post_failed"] = sum(1 for p in posts if p.get("status") == "post_failed")
         except Exception as ex:
             log(f"查詢待審數量失敗：{ex}")
-    return finish(1 if summary["failed"] else 0)
+    return finish(1 if summary["failed"] or summary["error"] else 0)
 
 
 if __name__ == "__main__":

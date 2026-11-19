@@ -19,6 +19,7 @@ import x_text
 TZ = timezone(timedelta(hours=8))           # 台灣沒有日光節約，用固定時區即可
 CONFIRM_SECONDS = 10 * 60                    # 【確定發佈】確認碼有效時間
 DRAFT_DAYS = 7                               # 草稿多久沒處理就過期
+FILL_IN_MAX = 300                            # LINE 按鈕預填輸入框（fillInText）的字數上限
 
 # 有短編號、會出現在「清單」裡的狀態
 ACTIVE = ("pending", "posting", "post_failed", "rewrite_requested", "generation_failed")
@@ -255,7 +256,7 @@ def encode_postback(action: str, joomla_id: int, version: int, code: str = "") -
 
 def decode_postback(data: str):
     q = {k: v[0] for k, v in parse_qs(data or "").items()}
-    if q.get("x") not in ("publish", "confirm", "cancel", "reject"):
+    if q.get("x") not in ("publish", "confirm", "cancel", "reject", "edit"):
         return None
     try:
         return {"action": q["x"], "id": int(q["id"]), "v": int(q["v"]), "code": q.get("c", "")}
@@ -268,8 +269,14 @@ def _txt(text, **kw):
     return {"type": "text", "text": text or " ", "wrap": True, **kw}
 
 
+def edit_fill_text(no: int, full: str) -> str:
+    """【修改】按鈕預填到輸入框的文字；超過 LINE 上限時只填指令開頭（超過的話整則訊息會被 LINE 拒收）"""
+    fill = f"修改 {no}：{full}"
+    return fill if len(fill.encode("utf-16-le")) // 2 <= FILL_IN_MAX else f"修改 {no}："
+
+
 def review_message(doc: dict) -> dict:
-    """待審草稿的 Flex 訊息：全文＋【發佈】【退件】；不合格（超過字數、含網址）不附【發佈】"""
+    """待審草稿的 Flex 訊息：全文＋【發佈】【修改】【退件】；不合格（超過字數、含網址）不附【發佈】"""
     v, no = current(doc), doc["shortNo"]
     full = full_text(v)
     problems = x_text.check_post(full)
@@ -296,6 +303,10 @@ def review_message(doc: dict) -> dict:
         buttons.append({"type": "button", "style": "primary", "height": "sm",
                         "action": {"type": "postback", "label": "發佈", "displayText": f"發佈 #{no}",
                                    "data": encode_postback("publish", doc["joomlaId"], v["v"])}})
+    buttons.append({"type": "button", "style": "secondary", "height": "sm",
+                    "action": {"type": "postback", "label": "修改", "displayText": f"修改 #{no}",
+                               "data": encode_postback("edit", doc["joomlaId"], v["v"]),
+                               "inputOption": "openKeyboard", "fillInText": edit_fill_text(no, full)}})
     buttons.append({"type": "button", "style": "secondary", "height": "sm",
                     "action": {"type": "postback", "label": "退件", "displayText": f"退件 #{no}",
                                "data": encode_postback("reject", doc["joomlaId"], v["v"])}})

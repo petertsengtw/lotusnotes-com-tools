@@ -10,15 +10,19 @@ store 介面（測試時換成記憶體版）：all() / get(id) / create(id, doc
 """
 from __future__ import annotations
 
+import base64
 import os
 import secrets
 
 import x_line
 import x_publisher
 import x_review
+import x_select
 from x_review import ReviewError
 
 COLLECTION = "xPosts"
+IMAGE_COLLECTION = "xImages"
+MAX_STORED_IMAGE = 950_000                  # Firestore 單一文件上限 1 MiB，本機超過會先縮圖
 
 
 class FirestoreStore:
@@ -68,6 +72,32 @@ class FirestoreStore:
         snap = self.db.collection("xMeta").document("webhook").get()
         return snap.to_dict() if snap.exists else {}
 
+    def put_image(self, joomla_id, doc: dict) -> None:
+        self.db.collection(IMAGE_COLLECTION).document(str(joomla_id)).set(doc)
+
+    def image(self, joomla_id) -> bytes | None:
+        """本機預存的摘要圖片（圖片放獨立文件，查詢草稿清單時不會一起讀出來）"""
+        snap = self.db.collection(IMAGE_COLLECTION).document(str(joomla_id)).get()
+        return (snap.to_dict() or {}).get("data") if snap.exists else None
+
+    def candidates(self) -> dict:
+        """選文清單（x_select.py）"""
+        snap = self.db.collection("xMeta").document("candidates").get()
+        return snap.to_dict() if snap.exists else {}
+
+    def mutate_candidates(self, fn) -> dict:
+        from google.cloud import firestore as gcf
+        ref = self.db.collection("xMeta").document("candidates")
+
+        @gcf.transactional
+        def run(tx):
+            snap = ref.get(transaction=tx)
+            doc = fn(snap.to_dict() if snap.exists else {})
+            tx.set(ref, doc)
+            return doc
+
+        return run(self.db.transaction())
+
 
 def max_posts_per_day() -> int:
     return int(os.environ.get("X_MAX_POSTS_PER_DAY", "5"))
@@ -106,6 +136,34 @@ def put_draft(store, payload: dict, now: float, push=x_line.push) -> dict:
     doc = store.mutate(jid, apply)
     _push_doc(doc, push)
     return {"ok": True, "result": "rewritten", "shortNo": doc["shortNo"], "status": doc["status"]}
+
+
+def put_image(store, joomla_id, data_base64: str, content_type: str, now: float) -> dict:
+    """本機預存摘要圖片：雲端主機連不上官網，發文時改用這一份"""
+    try:
+        data = base64.b64decode(data_base64 or "", validate=True)
+    except ValueError:
+        return {"ok": False, "error": "bad_image_data"}
+    if not data:
+        return {"ok": False, "error": "missing_image"}
+    if len(data) > MAX_STORED_IMAGE:
+        return {"ok": False, "error": "image_too_large"}
+    if not (content_type or "").startswith("image/"):
+        return {"ok": False, "error": "bad_content_type"}
+    store.put_image(joomla_id, {"data": data, "contentType": content_type, "size": len(data), "updatedAt": now})
+    return {"ok": True, "size": len(data)}
+
+
+def _stored_image(store, joomla_id, image_url: str) -> dict:
+    """發文要附圖時取出預存的圖片；讀取失敗就退回連官網，由原本的圖片失敗流程處理"""
+    if not image_url:
+        return {}
+    try:
+        data = store.image(joomla_id)
+    except Exception as e:
+        print(f"x_posts._stored_image failed: {type(e).__name__}: {e}")
+        return {}
+    return {"image_bytes": data} if data else {}
 
 
 def _push_doc(doc: dict, push) -> None:
@@ -158,6 +216,36 @@ def delete_post(store, joomla_id) -> dict:
     return {"ok": True}
 
 
+# ── admin：選文（本機 x_draft.py 呼叫）───────────────────
+def offer_candidates(store, items: list[dict], now: float, push=x_line.push) -> dict:
+    """本梯次的新聞標題：有新文章才推播清單給審核者"""
+    result = {}
+
+    def apply(doc):
+        new_doc, result["offered"] = x_select.offer(doc, items, now)
+        return new_doc
+
+    doc = store.mutate_candidates(apply)
+    if result["offered"]:
+        push([x_review.text_message(x_select.list_text(doc))])
+    return {"ok": True, "offered": result["offered"]}
+
+
+def claim_candidates(store, now: float) -> dict:
+    token = secrets.token_urlsafe(9)
+    doc = store.mutate_candidates(lambda d: x_select.claim(d, token, now))
+    return {"ok": True, "claimed": x_select.claimed(doc, token)}
+
+
+def finish_candidate(store, joomla_id, ok: bool, reason: str, now: float, push=x_line.push) -> dict:
+    doc = store.mutate_candidates(lambda d: x_select.finish(d, joomla_id, ok, reason, now))
+    item = x_select.find(doc, joomla_id)
+    if item is not None and not ok:
+        push([x_review.text_message(f"選文 {item.get('no')} 改寫失敗：{item.get('title', '')}\n{reason}\n"
+                                    f"問題排除後回「選 {item.get('no')}」可以再試一次")])
+    return {"ok": True}
+
+
 # ── LINE webhook ──────────────────────────────────────
 def handle_event(store, event: dict, now: float, send=x_line.reply_or_push, publish=x_publisher.post,
                  reviewer: str | None = None) -> None:
@@ -175,8 +263,12 @@ def handle_event(store, event: dict, now: float, send=x_line.reply_or_push, publ
             if pb:
                 _handle_postback(store, pb, now, user, reply, publish)
         elif event.get("type") == "message" and (event.get("message") or {}).get("type") == "text":
-            cmd = x_review.parse_command(event["message"].get("text", ""))
-            if cmd:
+            text = event["message"].get("text", "")
+            selection = x_select.parse(text)
+            cmd = None if selection else x_review.parse_command(text)
+            if selection:
+                _handle_selection(store, selection, reply)
+            elif cmd:
                 _handle_command(store, cmd, now, user, reply)
     except ReviewError as e:
         reply(str(e))
@@ -222,6 +314,16 @@ def _handle_postback(store, pb: dict, now: float, user: str, reply, publish) -> 
         store.mutate(jid, lambda d: x_review.cancel(d, v, code, now, user))
         reply(f"已取消，#{no} 仍在待審，要發佈請再按一次【發佈】")
 
+    elif pb["action"] == "edit":
+        if doc.get("status") not in x_review.PUBLISHABLE:
+            label = x_review.STATUS_LABEL.get(doc.get("status"), doc.get("status"))
+            raise ReviewError(f"#{no} 目前是「{label}」，不能修改")
+        if v != doc["currentVersion"]:
+            raise ReviewError(f"這不是最新版本，請看 #{no} v{doc['currentVersion']}")
+        # 手機會自動預填輸入框；電腦版 LINE 不支援預填，所以另外回一則可以複製的純文字
+        reply(f"請修改後送出，開頭的「修改 {no}：」要保留。手機的輸入框已自動填好；電腦版請複製下一則訊息",
+              f"修改 {no}：{x_review.full_text(x_review.current(doc))}")
+
     elif pb["action"] == "reject":
         if doc.get("status") in ("posted", "posting"):
             raise ReviewError(f"#{no} 已發佈或發佈中，不能退件")
@@ -237,7 +339,8 @@ def _handle_postback(store, pb: dict, now: float, user: str, reply, publish) -> 
         version = x_review.current(doc)
         image_url = "" if doc["confirm"].get("noImage") else doc.get("imageUrl", "")
         try:
-            result = publish(x_review.full_text(version), image_url, version.get("altText", ""))
+            result = publish(x_review.full_text(version), image_url, version.get("altText", ""),
+                             **_stored_image(store, jid, image_url))
         except Exception as e:          # 不確定有沒有發出去：記成失敗，請人到 X 確認，不自動重試
             result = {"ok": False, "error": f"{type(e).__name__}: {e}"}
         doc = store.mutate(jid, lambda d: x_review.finish_post(d, result, now, user))
@@ -255,6 +358,40 @@ def _handle_postback(store, pb: dict, now: float, user: str, reply, publish) -> 
         else:
             reply(f"❌ #{no} 發佈失敗：{result.get('error', '')}\n請先到 X 確認是否其實已經發出；"
                   f"確定沒有再按原訊息的【發佈】重試（一樣要再確認一次）")
+
+
+def _handle_selection(store, selection, reply) -> None:
+    action, nums = selection
+    current = store.candidates()
+    if not current.get("items"):
+        raise ReviewError("目前沒有待選的新聞")
+    if action == "show":
+        reply(x_select.list_text(current))
+    elif action == "bad":
+        reply(x_select.FORMAT_HELP)
+    elif action == "skip":
+        result = {}
+
+        def apply_skip(doc):
+            new_doc, result["count"] = x_select.skip(doc)
+            return new_doc
+
+        store.mutate_candidates(apply_skip)
+        reply(f"已略過 {result['count']} 篇，不會呼叫 Claude。改變主意可以再回「選 編號」")
+    else:
+        result = {}
+
+        def apply_pick(doc):
+            new_doc, result["chosen"] = x_select.pick(doc, None if action == "all" else nums)
+            return new_doc
+
+        store.mutate_candidates(apply_pick)
+        chosen = result["chosen"]
+        if not chosen:
+            reply("這些文章已經選過了，回「選文」可以看目前的進度")
+            return
+        titles = "\n".join(f"{i.get('no')}. {i.get('title', '')}" for i in chosen)
+        reply(f"已選 {len(chosen)} 篇，等電腦開始改寫（約 10 分鐘內），完成後會推播審核訊息：\n{titles}")
 
 
 def _resolve_short_no(store, no: int | None, now: float, publishable_only: bool = False) -> dict:
