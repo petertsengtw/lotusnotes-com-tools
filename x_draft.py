@@ -2,13 +2,17 @@
 新聞稿 → 英文 X 貼文草稿（sdd7.md）
 
 挑出官網「已發佈」（state=1）、發佈日在最近 N 天內、雲端還沒有草稿的新聞稿，
-先用 LINE 列出中文標題讓審核者選文，只有選中的文章才用 Claude 改寫成英文貼文，檢查 X 加權字數與網址後：
+先用 LINE 列出中文標題讓審核者選文，只有選中的文章才改寫成英文貼文，檢查 X 加權字數、網址與中文字後：
   - 送到雲端（admin_put_x_draft），雲端存進 Firestore 並用通知 bot 推播 LINE 審核訊息
   - 本機留一份 output_x/drafts.json 與給人看的 output_x/review_時間.md
 每次執行也會：處理 LINE 上「重寫 N」的要求；把官網已下架文章的草稿設為過期；
 結果寫到 output_x/last_run.json（news_daily.py 的週報通知用）。
 
 本程式沒有任何發文到 X 的功能，也不持有 X 憑證——發文只能在 LINE 上按【發佈】【確定發佈】。
+
+改寫模型（.env 的 X_DRAFT_LLM）：claude（預設，Claude API，需要 ANTHROPIC_API_KEY）或
+local（這台電腦 Hermes 的 llama-server，OpenAI 相容 API，不需費用；Hermes 要開著）。
+local 的其他設定：X_LOCAL_LLM_URL、X_LOCAL_LLM_MODEL、X_LOCAL_LLM_KEY_FILE、X_LOCAL_LLM_THINKING（預設 1）。
 
 用法：
   venv32\\Scripts\\python.exe x_draft.py                  列出最近 14 天的新文章，用 LINE 推播標題讓審核者選文
@@ -21,7 +25,7 @@
   --repush ID  重新推播某篇的審核訊息；--delete-test ID  刪除雲端的測試資料（真的發到 X 的不能刪）
   --days N  回溯天數；--limit N  本次最多幾篇；--force  本機已有草稿也重新呼叫 Claude
 """
-import os, io, sys, json, re, base64, argparse, urllib3
+import os, io, sys, json, re, time, base64, argparse, urllib3
 from datetime import datetime, timedelta
 
 import requests
@@ -46,9 +50,17 @@ CLOUD_HEADERS = {"X-Admin-Secret": os.getenv("ADMIN_SHARED_SECRET", "")}
 ACTIVE      = ("pending", "posting", "post_failed", "rewrite_requested", "generation_failed")   # 同 x_review.ACTIVE
 GLOSSARY    = os.path.join(BASE_DIR, "x_glossary.json")
 
+LLM         = os.getenv("X_DRAFT_LLM", "claude").strip().lower()   # claude｜local（本機 Hermes 的 llama-server）
 MODEL       = "claude-opus-5-5"
 EFFORT      = "medium"
 PRICE_IN, PRICE_OUT = 4.00, 20.00          # 美元／每百萬 token（Opus 5.5）；快取讀取 0.1 倍、寫入 1.25 倍
+LOCAL_URL   = os.getenv("X_LOCAL_LLM_URL", "http://127.0.0.1:18434/v1").rstrip("/")
+LOCAL_MODEL = os.getenv("X_LOCAL_LLM_MODEL", "Qwen3.6-35B-A3B-UD-Q4_K_M")
+LOCAL_KEY_FILE = os.getenv("X_LOCAL_LLM_KEY_FILE") or os.path.join(
+    os.getenv("LOCALAPPDATA", ""), "hermes", "runtimes", "llamacpp", ".api_key")
+LOCAL_THINKING = os.getenv("X_LOCAL_LLM_THINKING", "1") == "1"   # 關閉較快，但實測 alt text 會寫錯人
+LOCAL_TIMEOUT = 30 * 60
+CJK = re.compile(r"[　-〿㐀-鿿豈-﫿＀-￯]+")
 USE_HASHTAGS = os.getenv("X_USE_HASHTAGS", "0") == "1"   # hashtag 政策未定（sdd7 §9），先不附，只記錄建議
 LOOKBACK_DAYS = int(os.getenv("X_DRAFT_LOOKBACK_DAYS", "14"))
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -252,6 +264,75 @@ def call_claude(client, system, user_content):
     return resp.parsed_output, usage
 
 
+def model_label():
+    return f"本機 {LOCAL_MODEL}" if LLM == "local" else f"Claude {MODEL}"
+
+
+def local_api_key():
+    key = os.getenv("X_LOCAL_LLM_API_KEY", "").strip()
+    if key:
+        return key
+    try:
+        with open(LOCAL_KEY_FILE, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        raise RuntimeError(f"讀不到本機模型的金鑰檔 {LOCAL_KEY_FILE}，請確認 Hermes 已安裝並啟動過本機模型")
+
+
+def to_openai_content(user_content):
+    """Anthropic 格式的內容（圖片＋文字）→ OpenAI 相容格式"""
+    parts = []
+    for c in user_content:
+        if c["type"] == "image":
+            src = c["source"]
+            parts.append({"type": "image_url", "image_url": {"url": f"data:{src['media_type']};base64,{src['data']}"}})
+        else:
+            parts.append({"type": "text", "text": c["text"]})
+    return parts
+
+
+def call_local(system, user_content, http=requests):
+    """本機 Hermes 的 llama-server（OpenAI 相容 API），用 JSON schema 限制輸出格式；回傳格式同 call_claude"""
+    body = {
+        "model": LOCAL_MODEL,
+        "messages": [{"role": "system", "content": system},
+                     {"role": "user", "content": to_openai_content(user_content)}],
+        "response_format": {"type": "json_schema",
+                            "json_schema": {"name": "PostDraft", "strict": True, "schema": PostDraft.model_json_schema()}},
+        "max_tokens": 16000,
+        "chat_template_kwargs": {"enable_thinking": LOCAL_THINKING},
+    }
+    if not LOCAL_THINKING:                   # Qwen 官方建議的非思考模式參數
+        body.update(temperature=0.7, top_p=0.8, top_k=20, presence_penalty=1.5)
+    started = time.time()
+    try:
+        resp = http.post(f"{LOCAL_URL}/chat/completions", json=body, timeout=LOCAL_TIMEOUT,
+                         headers={"Authorization": f"Bearer {local_api_key()}"})
+    except requests.ConnectionError:
+        raise RuntimeError(f"連不到本機模型（{LOCAL_URL}），請確認 Hermes 已開啟")
+    if resp.status_code != 200:
+        raise RuntimeError(f"本機模型回應 HTTP {resp.status_code}：{resp.text[:200]}")
+    data = resp.json()
+    choice = data["choices"][0]
+    u = data.get("usage") or {}
+    usage = {"input": u.get("prompt_tokens", 0), "output": u.get("completion_tokens", 0), "cache_write": 0,
+             "cache_read": 0, "model": data.get("model") or LOCAL_MODEL, "stop_reason": choice.get("finish_reason"),
+             "usd": 0.0, "seconds": round(time.time() - started, 1)}
+    if choice.get("finish_reason") != "stop":
+        return None, usage                  # 例如 length：思考太久，輸出被截斷
+    try:
+        return PostDraft.model_validate_json(choice["message"].get("content") or ""), usage
+    except ValueError:
+        usage["stop_reason"] = "invalid_json"
+        return None, usage
+
+
+def call_model(client, system, user_content):
+    if LLM == "local":
+        return call_local(system, user_content)
+    return call_claude(client, system, user_content)
+
+
 def starts_with_hospital(text):
     """貼文是否以院名開頭（帳號名稱已經顯示院名，開頭再寫一次既重複又佔字數）"""
     return bool(HOSPITAL_OPENING.match(text or ""))
@@ -282,7 +363,9 @@ def generate(client, system, cand, rewrite=None, recent=()):
     base_text = (f"Title: {title}\nPublished: {cand['publish_up']}\n\n{body}\n\n"
                  f"Budget for post_text: {budget} weighted characters. "
                  + ("The first photo of the article is attached; write image_alt_text for it."
-                    if image else "No photo is attached; leave image_alt_text empty."))
+                    if image else "No photo is attached; leave image_alt_text empty.")
+                 + "\nWrite post_text and image_alt_text in English only, with no Chinese characters. "
+                   "Write sensitive_flags and each uncertain_terms reason in Traditional Chinese (繁體中文).")
     if recent:
         base_text += ("\n\nRecent posts on this account opened like this. Use a clearly different opening:\n"
                       + "\n".join(f"- {line}..." for line in recent))
@@ -299,14 +382,17 @@ def generate(client, system, cand, rewrite=None, recent=()):
 
     usages, draft, problems = [], None, []
     for attempt in (1, 2):
-        draft, usage = call_claude(client, system, content)
+        draft, usage = call_model(client, system, content)
         usages.append(usage)
         if draft is None:
-            return {"status": "generation_failed", "reason": f"Claude 拒答（stop_reason={usage['stop_reason']}）",
+            return {"status": "generation_failed",
+                    "reason": f"{model_label()} 沒有產生草稿（stop_reason={usage['stop_reason']}）",
                     "usage": usages, "title": title, "has_image": bool(image)}
         n = x_text.weighted_length(draft.post_text)
         urls = [u for _, _, u in x_text.find_urls(draft.post_text)]
-        problems = ([f"正文 {n} 超過預算 {budget}"] if n > budget else []) + [f"含網址 {u}" for u in urls]
+        chinese = CJK.findall(draft.post_text)
+        problems = (([f"正文 {n} 超過預算 {budget}"] if n > budget else []) + [f"含網址 {u}" for u in urls]
+                    + ([f"正文含中文 {'、'.join(chinese)}"] if chinese else []))
         opens_with_name = starts_with_hospital(draft.post_text)
         if not problems and not opens_with_name:
             break
@@ -316,6 +402,8 @@ def generate(client, system, cand, rewrite=None, recent=()):
             fix = (f"\n\nYour previous draft was:\n{draft.post_text}\n\nIt is not acceptable: "
                    + ("; ".join(([f"its weighted length is {n}, it must be at most {budget}"] if n > budget else [])
                                 + [f"it contains a link-like text '{u}'" for u in urls]
+                                + ([f"it contains Chinese characters ({', '.join(chinese)}); use English or "
+                                    "romanization only"] if chinese else [])
                                 + (["it begins with the hospital's name; open with the news itself and say "
                                     "'our team' if the hospital must be mentioned"] if opens_with_name else [])))
                    + ". Write a new draft that fixes this.")
@@ -347,7 +435,10 @@ def write_review(results):
     path = os.path.join(OUT_DIR, f"review_{datetime.now():%Y%m%d_%H%M%S}.md")
     total = sum(u["usd"] for r in results for u in r["result"].get("usage", []))
     lines = [f"# 英文 X 貼文草稿（{NOW()}）", "",
-             f"模型 {MODEL}（effort {EFFORT}）｜共 {len(results)} 篇｜Claude 費用約 US${total:.3f}｜"
+             (f"模型 {model_label()}（思考模式{'開' if LOCAL_THINKING else '關'}）｜共 {len(results)} 篇｜不需費用｜"
+              if LLM == "local" else
+              f"模型 {MODEL}（effort {EFFORT}）｜共 {len(results)} 篇｜Claude 費用約 US${total:.3f}｜")
+             +
              f"hashtag {'附上' if USE_HASHTAGS else '不附（只列建議）'}｜上限 {x_text.MAX_WEIGHTED_LENGTH}", ""]
     for i, r in enumerate(results, 1):
         d, c = r["result"], r["cand"]
@@ -644,7 +735,13 @@ def main():
     needs_claude = rewrites or queued or any(args.force or str(c["joomla_id"]) not in drafts
                                    or drafts[str(c["joomla_id"])].get("status") == "generation_failed"
                                    for c in picked)
-    if not args.dry_run and needs_claude:
+    if LLM not in ("claude", "local"):
+        summary["error"] = f".env 的 X_DRAFT_LLM={LLM} 不是 claude 或 local"
+        log("錯誤：" + summary["error"])
+        return finish(1)
+    if not args.dry_run and needs_claude and LLM == "local":
+        log(f"改寫模型：{model_label()}（思考模式{'開' if LOCAL_THINKING else '關'}）")
+    elif not args.dry_run and needs_claude:
         if not os.getenv("ANTHROPIC_API_KEY"):
             summary["error"] = ".env 沒有 ANTHROPIC_API_KEY"
             log("錯誤：" + summary["error"])

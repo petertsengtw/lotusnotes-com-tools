@@ -1,7 +1,10 @@
-"""x_draft.py 改寫規則的單元測試：用假的 Claude 回應，不連網、不花 token"""
+"""x_draft.py 改寫規則的單元測試：用假的模型回應，不連網、不花 token"""
+import json
 import unittest
 from types import SimpleNamespace
 from unittest import mock
+
+import requests
 
 import x_draft
 
@@ -16,7 +19,7 @@ def reply(text):
 
 def run_generate(*texts, **kwargs):
     claude = mock.Mock(side_effect=[reply(t) for t in texts])
-    with mock.patch.object(x_draft, "call_claude", claude), mock.patch.object(x_draft, "load_json", return_value=[]), \
+    with mock.patch.object(x_draft, "call_model", claude), mock.patch.object(x_draft, "load_json", return_value=[]), \
             mock.patch.object(x_draft, "log"):
         return x_draft.generate(None, "system", CAND, **kwargs), claude
 
@@ -58,6 +61,90 @@ class Generate(unittest.TestCase):
     def test_recent_openings_are_sent_to_claude(self):
         _, claude = run_generate("Our team hosted a forum.", recent=["A sinus infection spread to an 8-year-old"])
         self.assertIn("- A sinus infection spread to an 8-year-old...", prompt_of(claude))
+
+    def test_chinese_characters_are_retried(self):
+        result, model = run_generate("Head Nurse Hsiao Chi-yu(蕭琦諭) won an award.", "Head Nurse Hsiao Chi-yu won an award.")
+        self.assertEqual(model.call_count, 2)
+        self.assertIn("Chinese characters (蕭琦諭)", prompt_of(model, 1))
+        self.assertEqual(result["status"], "draft_ok")
+
+    def test_chinese_characters_left_after_retry_need_edit(self):
+        result, _ = run_generate("Award for 蕭琦諭.", "Award for 蕭琦諭.")
+        self.assertEqual(result["status"], "needs_edit")
+        self.assertIn("正文含中文 蕭琦諭", result["problems"])
+
+    def test_prompt_asks_for_chinese_review_notes(self):
+        _, model = run_generate("Our team hosted a forum.")
+        self.assertIn("Traditional Chinese", prompt_of(model))
+
+    def test_no_draft_reports_model(self):
+        model = mock.Mock(return_value=(None, dict(USAGE, stop_reason="length")))
+        with mock.patch.object(x_draft, "call_model", model), mock.patch.object(x_draft, "load_json", return_value=[]):
+            result = x_draft.generate(None, "system", CAND)
+        self.assertEqual(result["status"], "generation_failed")
+        self.assertIn("length", result["reason"])
+
+
+def local_response(content, finish="stop", status=200):
+    data = {"model": "qwen", "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            "choices": [{"finish_reason": finish, "message": {"content": content}}]}
+    return SimpleNamespace(status_code=status, json=lambda: data, text=json.dumps(data))
+
+
+DRAFT_JSON = json.dumps({"post_text": "Our team hosted a forum.", "hashtags": [], "image_alt_text": "",
+                         "uncertain_terms": [], "sensitive_flags": ["請確認數字"]})
+CONTENT = [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "QUJD"}},
+           {"type": "text", "text": "release"}]
+
+
+class CallLocal(unittest.TestCase):
+    def call(self, response=None, error=None):
+        http = mock.Mock()
+        if error:
+            http.post.side_effect = error
+        else:
+            http.post.return_value = response
+        with mock.patch.object(x_draft, "local_api_key", return_value="k"):
+            return x_draft.call_local("system", CONTENT, http=http), http
+
+    def test_parses_draft_and_sends_schema_and_image(self):
+        (draft, usage), http = self.call(local_response(DRAFT_JSON))
+        self.assertEqual(draft.post_text, "Our team hosted a forum.")
+        self.assertEqual(usage["usd"], 0.0)
+        body = http.post.call_args.kwargs["json"]
+        self.assertEqual(body["response_format"]["json_schema"]["name"], "PostDraft")
+        self.assertEqual(body["messages"][1]["content"][0]["image_url"]["url"], "data:image/jpeg;base64,QUJD")
+        self.assertEqual(http.post.call_args.kwargs["headers"]["Authorization"], "Bearer k")
+
+    def test_truncated_output_returns_none(self):
+        (draft, usage), _ = self.call(local_response("{", finish="length"))
+        self.assertIsNone(draft)
+        self.assertEqual(usage["stop_reason"], "length")
+
+    def test_invalid_json_returns_none(self):
+        (draft, usage), _ = self.call(local_response("not json"))
+        self.assertIsNone(draft)
+        self.assertEqual(usage["stop_reason"], "invalid_json")
+
+    def test_server_down_explains_hermes(self):
+        with self.assertRaisesRegex(RuntimeError, "Hermes"):
+            self.call(error=requests.ConnectionError("refused"))
+
+    def test_http_error_is_raised(self):
+        with self.assertRaisesRegex(RuntimeError, "HTTP 503"):
+            self.call(local_response("", status=503))
+
+
+class CallModel(unittest.TestCase):
+    def test_dispatches_by_setting(self):
+        with mock.patch.object(x_draft, "call_local", return_value="local") as local, \
+                mock.patch.object(x_draft, "call_claude", return_value="claude") as claude:
+            with mock.patch.object(x_draft, "LLM", "local"):
+                self.assertEqual(x_draft.call_model(None, "s", []), "local")
+            with mock.patch.object(x_draft, "LLM", "claude"):
+                self.assertEqual(x_draft.call_model(None, "s", []), "claude")
+        local.assert_called_once_with("s", [])
+        claude.assert_called_once_with(None, "s", [])
 
 
 class RecentOpenings(unittest.TestCase):

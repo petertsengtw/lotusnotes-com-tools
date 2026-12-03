@@ -56,7 +56,8 @@ PORTAL_PASSWORD=你的密碼
 LINE_CHANNEL_TOKEN=你的channel_access_token
 LINE_USER_ID=你的line_user_id
 
-ANTHROPIC_API_KEY=你的Claude_API金鑰      # 英文 X 貼文草稿用（x_draft.py）
+X_DRAFT_LLM=local                         # 英文 X 貼文改寫模型：local＝本機 Hermes 的 Qwen，claude＝Claude API
+ANTHROPIC_API_KEY=你的Claude_API金鑰      # X_DRAFT_LLM=claude 時才需要
 ```
 
 > `.env` 已列入 `.gitignore`，不會被 git 追蹤。
@@ -318,20 +319,20 @@ venv32\Scripts\python.exe upload_joomla.py --kind diary --resolve 4259AE0F 4697 
 
 ### 英文 X 貼文（`x_draft.py`＋雲端 LINE 審核，見 `sdd7.md`）
 
-把官網**已發佈**（state=1）、最近 14 天內的新聞稿標題推播到 LINE 讓你選文，選中的文章才用 Claude（`claude-opus-5-5`）改寫成英文 X 貼文草稿，送到雲端（`admin_put_x_draft`），由**通知 bot** 推播到 LINE 審核：按【發佈】→ 再按【確定發佈】才發文。**本機程式沒有發文功能，也不持有 X 憑證。** 雲端發文預設是**測試模式**（不連 X，回傳假貼文 ID）；`X_POST_MODE=live` 才真的發文（見下方部署第 4 步）。
+把官網**已發佈**（state=1）、最近 14 天內的新聞稿標題推播到 LINE 讓你選文，選中的文章才改寫成英文 X 貼文草稿（目前用這台電腦的本機模型 Qwen，見下方「改寫模型」），送到雲端（`admin_put_x_draft`），由**通知 bot** 推播到 LINE 審核：按【發佈】→ 再按【確定發佈】才發文。**本機程式沒有發文功能，也不持有 X 憑證。** 雲端發文預設是**測試模式**（不連 X，回傳假貼文 ID）；`X_POST_MODE=live` 才真的發文（見下方部署第 4 步）。
 
 **選文與改寫**
 
 ```mermaid
 flowchart TD
     A(["每週排程或手動執行<br/>x_draft.py"]) --> B["找最近 14 天已發佈、還沒列過的新聞"]
-    B --> C["LINE 推播編號與中文標題<br/>這一步不呼叫 Claude"]
+    B --> C["LINE 推播編號與中文標題<br/>這一步不呼叫模型"]
     C --> D{"審核者回覆"}
-    D -- 略過 --> E(["不改寫，不花 Claude token"])
+    D -- 略過 --> E(["不改寫"])
     D -- "選 1 3、選 1-3、全選" --> F["雲端標記為已選"]
     F --> G["這台電腦每 10 分鐘執行<br/>x_draft.py --selected 領取"]
     H(["手動指定舊文章<br/>x_draft.py --ids"]) --> I
-    G --> I["Claude 改寫英文草稿<br/>字數、網址或院名開頭不符時重寫一次"]
+    G --> I["本機 Qwen 或 Claude 改寫英文草稿<br/>字數、網址、中文字或院名開頭不符時重寫一次"]
     I --> J{"改寫成功？"}
     J -- 否 --> K(["標記失敗，可回 選 N 再試"])
     J -- 是 --> L["摘要圖片預存到 Firestore xImages<br/>圖片失敗不擋草稿"]
@@ -346,7 +347,7 @@ flowchart TD
     A(["LINE 審核卡片"]) --> B{"審核者操作"}
     B -- 修改 --> C["存成新版本<br/>舊版本按鈕失效"]
     C --> A
-    B -- 重寫 --> D["這台電腦下次排程請 Claude 重寫"]
+    B -- 重寫 --> D["這台電腦下次排程重寫"]
     D --> A
     B -- 退件 --> E(["結案，不再出現"])
     B -- "7 天沒處理" --> F(["草稿過期"])
@@ -364,16 +365,16 @@ flowchart TD
 ```
 
 ```powershell
-venv32\Scripts\python.exe x_draft.py --dry-run          # 只列出會處理哪些文章，不呼叫 Claude、不送雲端
-venv32\Scripts\python.exe x_draft.py                    # 列出最近 14 天的新文章，用 LINE 推播中文標題讓你選文（不呼叫 Claude）
+venv32\Scripts\python.exe x_draft.py --dry-run          # 只列出會處理哪些文章，不呼叫模型、不送雲端
+venv32\Scripts\python.exe x_draft.py                    # 列出最近 14 天的新文章，用 LINE 推播中文標題讓你選文（不呼叫模型）
 venv32\Scripts\python.exe x_draft.py --selected         # 改寫 LINE 上選中的文章與「重寫」要求（排程每 10 分鐘執行）
-venv32\Scripts\python.exe x_draft.py --ids 4740 4741    # 不經選文，直接改寫指定官網文章（仍須已發佈）；--force 本機已有草稿也重新呼叫 Claude
+venv32\Scripts\python.exe x_draft.py --ids 4740 4741    # 不經選文，直接改寫指定官網文章（仍須已發佈）；--force 本機已有草稿也重新改寫
 venv32\Scripts\python.exe x_draft.py --local-only       # 只在本機產生草稿（第一階段的用法）
 venv32\Scripts\python.exe x_draft.py --status           # 雲端所有草稿與狀態
 venv32\Scripts\python.exe x_draft.py --repush 4740      # 重新推播某篇的審核訊息
 venv32\Scripts\python.exe x_draft.py --delete-test 4740 # 刪除雲端測試資料（真的發到 X 的不能刪）
 venv32\Scripts\python.exe x_draft.py --whoami           # 雲端的 X 金鑰屬於哪個帳號、目前是測試或正式模式（不發文）
-venv32\Scripts\python.exe x_draft.py --sync-images      # 把待審草稿的摘要圖片補存到雲端（不呼叫 Claude）
+venv32\Scripts\python.exe x_draft.py --sync-images      # 把待審草稿的摘要圖片補存到雲端（不呼叫模型）
 venv32\Scripts\python.exe -m unittest test_x_text test_x_draft -v  # 字數、網址與開頭語氣檢查的單元測試
 ```
 
@@ -389,7 +390,7 @@ venv32\Scripts\python.exe -m unittest test_x_text test_x_draft -v  # 字數、�
 
 **LINE 上的操作**（只接受 `ADMIN_NOTIFY_LINE_USER_ID` 本人）：按鈕【發佈】【修改】【退件】（【修改】在手機上會把目前全文預填到輸入框，改好送出即可；電腦版複製 bot 回覆的文字）；文字 `OK N`（等同【發佈】）、`修改 N：英文全文`、`重寫 N：指示`、`退件 N：原因`、`清單`。【確定發佈】的確認碼 10 分鐘有效、只能用一次；修改後舊版本的按鈕全部失效；草稿 7 天沒處理會過期；每天最多發 5 篇（`firebase/functions/.env` 的 `X_MAX_POSTS_PER_DAY`，改完要重新部署 `x_line_webhook`）。
 
-**選文（省 Claude token）**：每梯次先在 LINE 收到編號＋中文標題，只有選中的文章才會呼叫 Claude。回覆 `選 1 3`、`選 1-3`、`全選`、`略過`，`選文` 可重看清單。列過的文章不會在下一梯次重複出現；改寫失敗的可回 `選 N` 再試；超過 14 天的舊文章不會進清單，要用 `x_draft.py --ids` 指定。選完後由這台電腦改寫，所以**電腦要開機並登入**，需要建立一次排程（每 10 分鐘檢查，沒有選文時不呼叫 Claude）：
+**選文**：每梯次先在 LINE 收到編號＋中文標題，只有選中的文章才會改寫。回覆 `選 1 3`、`選 1-3`、`全選`、`略過`，`選文` 可重看清單。列過的文章不會在下一梯次重複出現；改寫失敗的可回 `選 N` 再試；超過 14 天的舊文章不會進清單，要用 `x_draft.py --ids` 指定。選完後由這台電腦改寫，所以**電腦要開機並登入**，需要建立一次排程（每 10 分鐘檢查，沒有選文時不呼叫模型）：
 
 ```powershell
 schtasks /Create /TN "英文X貼文選文改寫" /SC MINUTE /MO 10 /TR "D:\tzuchi_repo\autowork-lotusNotesCOM\venv32\Scripts\pythonw.exe D:\tzuchi_repo\autowork-lotusNotesCOM\x_draft.py --selected" /F
@@ -405,10 +406,13 @@ schtasks /Create /TN "英文X貼文選文改寫" /SC MINUTE /MO 10 /TR "D:\tzuch
 5. 設定 secret 與部署都要在 `firebase/` 資料夾執行（在專案根目錄會出現 `No currently active project`）。部署請固定用 `npx firebase-tools@15.30.2`：15.35.0 在分析程式碼階段會失敗（`fetch failed`）；偶爾會卡在「Running on http://127.0.0.1:8081」，超過 1 分鐘就 Ctrl+C 重跑。app 內的終端機看不到 `%APPDATA%\npm`，不能直接用 `firebase` 指令
 
 - 結果存在 `output_x/`（不進 git）：`drafts.json`（每篇草稿與 token 用量）、`review_時間.md`（給人看的審閱檔：英文全文、加權字數、需注意事項、不確定譯名、alt text、費用）、`x_daily.log`
-- 貼文**不附網址**；`x_text.py` 依 X 規則算加權字數（英數 1、中文 2、emoji 2、網址 23），正文預算 270（上限 280 − 餘裕 10），超過或含網址會帶著原因請 Claude 重寫一次
-- 語氣用醫院自己的口吻（`our team`、`our physicians`），不以院名開頭；Claude 仍以院名開頭時會自動重寫一次，還是一樣就標示給審核者
-- 人名、單位譯名照 `x_glossary.json`；表上沒有的，Claude 會列在「不確定譯名」。譯名表初版是程式先填的，`confirmed: false` 的待公共傳播室確認
-- 需要 `.env` 的 `ANTHROPIC_API_KEY`；費用每篇約 US$0.04～0.07（2026-11-06 實測 4 篇共 US$0.215）
+- 貼文**不附網址**；`x_text.py` 依 X 規則算加權字數（英數 1、中文 2、emoji 2、網址 23），正文預算 270（上限 280 − 餘裕 10），超過、含網址或含中文字會帶著原因重寫一次
+- 語氣用醫院自己的口吻（`our team`、`our physicians`），不以院名開頭；仍以院名開頭時會自動重寫一次，還是一樣就標示給審核者
+- 人名、單位譯名照 `x_glossary.json`；表上沒有的，模型會列在「不確定譯名」。譯名表初版是程式先填的，`confirmed: false` 的待公共傳播室確認
+- **改寫模型**（`.env` 的 `X_DRAFT_LLM`）：
+  - `local`（目前設定）：這台電腦 Hermes 內建的 llama-server 跑 Qwen3.6-35B-A3B（`127.0.0.1:18434`，OpenAI 相容 API，金鑰讀 Hermes 的金鑰檔），不需費用，也會看照片寫 alt text。**Hermes 要開著**，否則改寫失敗，可在 LINE 回 `選 N` 重試。預設開啟思考模式，每篇約 1～2.5 分鐘；`X_LOCAL_LLM_THINKING=0` 可縮短到 10 秒內，但實測 alt text 會寫錯人，不建議。
+  - `claude`：Claude API（`claude-opus-5-5`），需要 `ANTHROPIC_API_KEY`，每篇約 US$0.04～0.07（2026-11-06 實測 4 篇共 US$0.215）。
+  - 其他設定：`X_LOCAL_LLM_URL`、`X_LOCAL_LLM_MODEL`、`X_LOCAL_LLM_KEY_FILE`。
 
 ---
 
@@ -723,7 +727,7 @@ venv32\Scripts\python.exe payslip\make_payslip_chart.py
 | `news_dxl.py` | 共用模組：依 DXL 順序解析新聞稿 Body，存圖片並產生 `layout.json`（`query_news.py` 用） |
 | `news_daily.py` | 新聞稿＋日誌自動上稿：擷取 → 上傳 → LINE 通知，排程用（見「功能三」） |
 | `joomla_kinds.py` | 共用設定：新聞稿／日誌各自的 Notes View、本機資料夾、Joomla 分類、圖片資料夾、別名、標題整理規則（`--kind` 用），以及內文略過規則 `SKIP_LINE` |
-| `x_draft.py` | 新聞稿 → LINE 選文 → 英文 X 貼文草稿（Claude），送雲端由 LINE 審核；也處理重寫、圖片預存、官網下架、狀態查詢（見 `sdd7.md`），本機不會發文（單元測試 `test_x_draft.py`） |
+| `x_draft.py` | 新聞稿 → LINE 選文 → 英文 X 貼文草稿（本機 Qwen 或 Claude），送雲端由 LINE 審核；也處理重寫、圖片預存、官網下架、狀態查詢（見 `sdd7.md`），本機不會發文（單元測試 `test_x_draft.py`） |
 | `x_text.py` | 共用模組：X 加權字數、網址偵測、組貼文全文（單元測試 `test_x_text.py`） |
 | `x_glossary.json` | 英文 X 貼文的譯名表 |
 | `query_checkin.py` | 查詢指定日期區間的打卡紀錄 |

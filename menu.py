@@ -91,7 +91,7 @@ MENU = [
          "prompts": [("UNID 前 8 碼（LINE 通知裡有）", "--resolve"), ("不同篇輸入 new／同一篇輸入官網文章 ID", None)]},
         {"title": "新聞稿＋日誌自動上稿（手動跑一次）", "desc": "新聞稿、日誌各擷取最近 7 天 → 上傳 → 發 LINE 通知結果（排程跑的就是這支，需先關閉 Notes）",
          "script": "news_daily.py"},
-        {"title": "英文 X 貼文：產生草稿並送 LINE 審核", "desc": "官網已發佈、最近 14 天的新聞稿用 Claude 改寫成英文草稿，送雲端推播 LINE 審核；也處理 LINE 上的「重寫」要求。本機不會發文",
+        {"title": "英文 X 貼文：產生草稿並送 LINE 審核", "desc": "官網已發佈、最近 14 天的新聞稿改寫成英文草稿（模型依 .env 的 X_DRAFT_LLM：本機 Qwen 或 Claude），送雲端推播 LINE 審核；也處理 LINE 上的「重寫」要求。本機不會發文",
          "script": "x_draft.py"},
         {"title": "英文 X 貼文：查看狀態", "desc": "列出雲端所有英文 X 貼文草稿與狀態（待審、已發佈、退件…）",
          "script": "x_draft.py", "args": ["--status"]},
