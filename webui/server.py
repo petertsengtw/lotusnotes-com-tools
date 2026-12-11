@@ -13,6 +13,7 @@
 import codecs
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -24,7 +25,9 @@ from urllib.parse import parse_qs, urlparse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import menu  # noqa: E402  menu.py 只在 __main__ 時才會跑互動選單
+import store_apps  # noqa: E402  與本檔同資料夾
 
 HOST = "127.0.0.1"
 PORT = int(os.getenv("WEBUI_PORT", "8765"))
@@ -37,6 +40,9 @@ CSRF_HEADER = "X-Requested-With"
 CSRF_VALUE = "autowork-webui"
 ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 ALLOWED_ORIGINS = {f"http://{h}" for h in ALLOWED_HOSTS}
+
+APPLICATION_ID_RE = re.compile(r"^\d{8}-\d{2}$")
+GENERATE_SCRIPT = "store/generate_contracts.py"
 
 CREATE_NO_WINDOW = 0x08000000
 HEARTBEAT_SECONDS = 15
@@ -57,7 +63,8 @@ def menu_payload() -> list:
                 "advanced": bool(item.get("advanced")),
             })
             index += 1
-        groups.append({"name": group_name, "personal": bool(options.get("personal")), "items": entries})
+        groups.append({"name": group_name, "personal": bool(options.get("personal")),
+                       "page": options.get("page", ""), "items": entries})
     return groups
 
 
@@ -147,6 +154,19 @@ def current_job():
     return job if job and not job.done else None
 
 
+def start_job(item: dict, cmd: list) -> Job:
+    """一次只跑一項；有工具在跑時丟 RuntimeError（訊息給使用者看）。"""
+    global current_job_id
+    with JOBS_LOCK:
+        running = current_job()
+        if running:
+            raise RuntimeError(f"「{running.title}」還在執行，請等它結束或先中止")
+        job = Job(item, cmd)
+        JOBS[job.id] = job
+        current_job_id = job.id
+    return job
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "autowork-webui"
 
@@ -203,6 +223,9 @@ class Handler(BaseHTTPRequestHandler):
             job = current_job()
             return self._send_json({"ok": True, "job": job.info() if job else None})
 
+        if parts[:2] == ["api", "apps"]:
+            return self._apps_get(parts[2:])
+
         job = self._job_from_path(parts)
         if job and parts[3] == "stream":
             start = int(parse_qs(url.query).get("from", ["0"])[0] or 0)
@@ -256,7 +279,6 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- POST ----------
     def do_POST(self):
-        global current_job_id
         if not self._post_ok():
             return self._error("forbidden", HTTPStatus.FORBIDDEN)
         try:
@@ -277,14 +299,14 @@ class Handler(BaseHTTPRequestHandler):
                 cmd = build_command(item, body.get("values") or [])
             except ValueError as e:
                 return self._error(str(e))
-            with JOBS_LOCK:
-                running = current_job()
-                if running:
-                    return self._error(f"「{running.title}」還在執行，請等它結束或先中止", HTTPStatus.CONFLICT)
-                job = Job(item, cmd)
-                JOBS[job.id] = job
-                current_job_id = job.id
+            try:
+                job = start_job(item, cmd)
+            except RuntimeError as e:
+                return self._error(str(e), HTTPStatus.CONFLICT)
             return self._send_json({"ok": True, "job": job.info()})
+
+        if parts[:2] == ["api", "apps"]:
+            return self._apps_post(parts[2:], body)
 
         if url.path == "/api/shutdown":
             job = current_job()
@@ -307,6 +329,72 @@ class Handler(BaseHTTPRequestHandler):
             job.stop()
             return self._send_json({"ok": True})
         self._error("not_found", HTTPStatus.NOT_FOUND)
+
+
+def _apps_call(handler, func, *args):
+    """呼叫 store_apps，把 AppError 轉成給使用者看的錯誤訊息。"""
+    try:
+        return func(*args), None
+    except store_apps.AppError as e:
+        return None, str(e)
+    except Exception as e:  # noqa: BLE001  網路、COM 等非預期錯誤也要回給網頁，不能讓頁面卡住
+        handler.log_message("store_apps error: %r", e)
+        return None, f"發生錯誤：{e}"
+
+
+def _apps_get(self, rest):
+    """GET /api/apps、/api/apps/<申請編號>/taxid（sdd8.md 第二階段）。"""
+    if not rest:
+        apps, err = _apps_call(self, store_apps.list_applications)
+        if err:
+            return self._error(err, HTTPStatus.BAD_GATEWAY)
+        return self._send_json({"ok": True, "applications": apps})
+    if len(rest) == 2 and APPLICATION_ID_RE.match(rest[0]) and rest[1] == "taxid":
+        report, err = _apps_call(self, store_apps.tax_id_report, rest[0])
+        if err:
+            return self._error(err, HTTPStatus.BAD_GATEWAY)
+        return self._send_json({"ok": True, "report": report})
+    self._error("not_found", HTTPStatus.NOT_FOUND)
+
+
+def _apps_post(self, rest, body):
+    if rest == ["generate"]:
+        if not os.path.exists(os.path.join(ROOT, GENERATE_SCRIPT)):
+            return self._error(f"找不到腳本：{GENERATE_SCRIPT}")
+        item = {"title": "產生同意書 PDF"}
+        try:
+            job = start_job(item, [menu.python_exe(), "-u", GENERATE_SCRIPT])
+        except RuntimeError as e:
+            return self._error(str(e), HTTPStatus.CONFLICT)
+        return self._send_json({"ok": True, "job": job.info()})
+    if rest == ["open-folder"]:
+        _, err = _apps_call(self, store_apps.open_local_folder)
+        return self._error(err) if err else self._send_json({"ok": True})
+
+    if len(rest) != 2 or not APPLICATION_ID_RE.match(rest[0]):
+        return self._error("not_found", HTTPStatus.NOT_FOUND)
+    app_id, action = rest
+    if action == "review":
+        result, err = _apps_call(self, store_apps.review, app_id, str(body.get("decision", "")), str(body.get("note", "")))
+    elif action == "complete":
+        result, err = _apps_call(self, store_apps.complete, app_id)
+    elif action == "abandon":
+        result, err = _apps_call(self, store_apps.abandon, app_id)
+    elif action == "open":
+        what = str(body.get("what", ""))
+        if what == "local":
+            result, err = _apps_call(self, store_apps.open_local_copy, app_id)
+        else:
+            result, err = _apps_call(self, store_apps.open_remote_file, app_id, what)
+    else:
+        return self._error("not_found", HTTPStatus.NOT_FOUND)
+    if err:
+        return self._error(err)
+    return self._send_json({"ok": True, "result": result})
+
+
+Handler._apps_get = _apps_get
+Handler._apps_post = _apps_post
 
 
 class Server(ThreadingHTTPServer):

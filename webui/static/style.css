@@ -243,3 +243,117 @@ dialog .desc { color: var(--muted); margin: 0 0 14px; }
 /* 執行面板開著時，頂列右側讓出空間，「關閉工具網頁」按鈕才不會被蓋住 */
 body.panel-open .topbar { padding-right: calc(min(46vw, 640px) + 24px); }
 @media (max-width: 900px) { body.panel-open .topbar { padding-right: 16px; } }
+
+/* ---------- 頁籤 ---------- */
+.tabs { display: flex; gap: 4px; }
+.tabs a {
+  padding: 6px 14px;
+  border-radius: 8px;
+  color: var(--muted);
+  text-decoration: none;
+  font-weight: 600;
+}
+.tabs a:hover { background: var(--primary-soft); }
+.tabs a.active { background: var(--primary-soft); color: var(--primary); }
+#shutdown-btn { margin-left: auto; }
+#search:not([hidden]) + #shutdown-btn { margin-left: 0; }
+
+.page-link {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 12px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary);
+  color: var(--text);
+  text-decoration: none;
+}
+.page-link b { color: var(--primary); }
+.page-link span { color: var(--muted); font-size: 0.85rem; }
+
+/* ---------- 申請後台 ---------- */
+.apps-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
+#apps-search {
+  flex: 1;
+  min-width: 220px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+}
+.segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.segmented button { border-radius: 0; background: var(--card); }
+.segmented button.active { background: var(--primary); color: #fff; }
+.hint { color: var(--muted); font-size: 0.85rem; margin: 0 0 14px; }
+
+.apps-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: var(--shadow);
+}
+.apps-table th, .apps-table td { padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--border); }
+.apps-table th { font-size: 0.8rem; color: var(--muted); font-weight: 600; background: var(--bg); }
+.apps-table tbody tr { cursor: pointer; }
+.apps-table tbody tr:hover, .apps-table tbody tr:focus { background: var(--primary-soft); outline: none; }
+.apps-table tbody tr:last-child td { border-bottom: none; }
+
+.status-pill {
+  display: inline-block;
+  padding: 1px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: var(--bg);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+.status-pill.s-pending { background: #fff1d6; color: #8a5a00; border-color: #f0c36d; }
+.status-pill.s-approved { background: #e3efff; color: #1f5fbf; border-color: #a9c7f2; }
+.status-pill.s-contract_ready, .status-pill.s-merchant_signed { background: #efe6ff; color: #6236b5; border-color: #c9b2f0; }
+.status-pill.s-completed { background: #e2f5ea; color: #1e8449; border-color: #9fd9b6; }
+@media (prefers-color-scheme: dark) {
+  .status-pill.s-pending { background: #3a2f17; color: #f3c66b; border-color: #8a6a2a; }
+  .status-pill.s-approved { background: #1c2b40; color: #8bb8f5; border-color: #345a8f; }
+  .status-pill.s-contract_ready, .status-pill.s-merchant_signed { background: #2a2140; color: #c3a8f5; border-color: #5a4590; }
+  .status-pill.s-completed { background: #17321f; color: #6fd398; border-color: #2f6b45; }
+}
+
+dialog.wide { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 48px); }
+.app-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.app-head h2 { margin: 6px 0 2px; }
+.next-step {
+  margin: 14px 0 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  border-left: 4px solid var(--primary);
+}
+.app-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.app-actions textarea {
+  flex-basis: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+.app-actions .row { display: flex; gap: 8px; }
+.app-actions .subtle { margin-left: auto; color: var(--muted); }
+a.button { display: inline-block; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--border); color: var(--text); text-decoration: none; }
+a.button:hover { background: var(--primary-soft); }
+button.link { padding: 0; border: none; background: none; color: var(--primary); text-decoration: underline; }
+
+.fields { display: grid; grid-template-columns: 8em 1fr; gap: 6px 14px; margin: 0 0 16px; }
+.fields dt { color: var(--muted); font-size: 0.88rem; }
+.fields dd { margin: 0; white-space: pre-wrap; word-break: break-word; }
+dialog h3 { font-size: 0.95rem; margin: 14px 0 6px; }
+.taxid { margin: 0; padding: 10px 12px; background: var(--bg); border-radius: 8px; white-space: pre-wrap; font-family: inherit; font-size: 0.88rem; }
+.progress { margin: 0; padding-left: 20px; color: var(--muted); font-size: 0.88rem; }

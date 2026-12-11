@@ -74,6 +74,13 @@ function renderMenu() {
       head.appendChild(toggle);
     }
     section.appendChild(head);
+    if (group.page === "apps" && !keyword) {
+      const link = document.createElement("a");
+      link.className = "page-link";
+      link.href = "#apps";
+      link.innerHTML = "<b>開啟特約商店申請後台 →</b><span>審核、產生同意書、標記完成都在這裡：列出所有申請，點一筆就看到下一步要做什麼</span>";
+      section.appendChild(link);
+    }
 
     const cards = document.createElement("div");
     cards.className = "cards";
@@ -239,6 +246,7 @@ function connectStream() {
     activeJob = JSON.parse(e.data);
     setJobState(activeJob);
     updateBusyState();
+    if (typeof window.onJobEnd === "function") window.onJobEnd(activeJob);
   });
   // 連線中斷（例如電腦休眠）時，自己從 received 接續，避免 EventSource 自動重連從頭重送
   eventSource.onerror = () => {

@@ -12,6 +12,10 @@
       <h1>自動化工具</h1>
       <span class="sub">職工福利行政小組・公共傳播室</span>
     </div>
+    <nav class="tabs">
+      <a href="#tools" data-view="tools">工具</a>
+      <a href="#apps" data-view="apps">特約商店申請</a>
+    </nav>
     <input type="search" id="search" placeholder="搜尋工具（名稱或說明）" autocomplete="off">
     <button type="button" id="shutdown-btn" class="ghost">關閉工具網頁</button>
   </header>
@@ -19,6 +23,44 @@
   <main id="menu" aria-live="polite">
     <p class="loading">載入中…</p>
   </main>
+
+  <!-- 特約商店申請後台（sdd8.md 第二階段） -->
+  <main id="apps-view" hidden>
+    <div class="apps-toolbar">
+      <div class="segmented" role="group" aria-label="篩選">
+        <button type="button" data-filter="open" class="active">需要處理</button>
+        <button type="button" data-filter="all">全部</button>
+      </div>
+      <input type="search" id="apps-search" placeholder="搜尋店名、統編、電話、負責人、申請編號" autocomplete="off">
+      <button type="button" id="apps-refresh" class="ghost">重新整理</button>
+      <button type="button" id="apps-folder" class="ghost">開啟同意書資料夾</button>
+    </div>
+    <p class="hint">流程：店家線上申請 → <b>審核</b> → <b>產生同意書</b>（Email 寄給店家）→ 店家蓋章回信 → <b>標記完成</b> → 到 Notes 新增店家並同步。點一筆申請看詳細資料與下一步。</p>
+    <div id="apps-list" aria-live="polite"><p class="loading">載入中…</p></div>
+  </main>
+
+  <dialog id="app-dialog" class="wide">
+    <div class="app-head">
+      <div>
+        <div id="app-status" class="status-pill"></div>
+        <h2 id="app-title"></h2>
+        <div id="app-sub" class="desc"></div>
+      </div>
+      <button type="button" id="app-close" class="ghost">關閉</button>
+    </div>
+    <div id="app-next" class="next-step"></div>
+    <div id="app-actions" class="app-actions"></div>
+    <div id="app-error" class="error" hidden></div>
+    <dl id="app-fields" class="fields"></dl>
+    <section id="app-taxid-section" hidden>
+      <h3>統一編號查證</h3>
+      <pre id="app-taxid" class="taxid">查詢中…</pre>
+    </section>
+    <section>
+      <h3>處理進度</h3>
+      <ol id="app-progress" class="progress"></ol>
+    </section>
+  </dialog>
 
   <!-- 執行前確認：說明、注意事項、需要的參數 -->
   <dialog id="run-dialog">
@@ -58,5 +100,6 @@
   <div id="toast" role="status" hidden></div>
 
 <script src="/static/app.js"></script>
+<script src="/static/apps.js"></script>
 </body>
 </html>

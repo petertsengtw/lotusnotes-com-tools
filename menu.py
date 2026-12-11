@@ -13,8 +13,9 @@
     confirm  有副作用/需特別注意的說明（選填），有的話執行前會先要求輸入 y 確認
     advanced True 表示改版／維護時才用（選填），工具網頁預設收合到「進階」，終端機選單照常列出
 
-群組是 (名稱, 項目清單) 或 (名稱, 項目清單, {"personal": True})，personal 表示個人
-工具、不列入移交，工具網頁會另外標示並排在最後。
+群組是 (名稱, 項目清單) 或 (名稱, 項目清單, {選項})。選項 personal=True 表示個人
+工具、不列入移交，工具網頁會另外標示並排在最後；page="apps" 表示工具網頁有專屬頁面
+（特約商店申請後台），群組最上面會顯示前往該頁的按鈕，原本的單項工具收進「進階」。
 
 工具網頁（webui/，sdd8.md）直接讀這份 MENU，兩邊共用。
 """
@@ -42,26 +43,26 @@ MENU = [
     ]),
     ("特約商店線上申請", [
         {"title": "審核待審申請", "desc": "逐筆審核 pending 的申請（核准/婉拒，含統編查證）",
-         "script": "store/apply_review.py"},
+         "script": "store/apply_review.py", "advanced": True},
         {"title": "處理店家已回傳用印檔", "desc": "核對停用網頁上傳前，店家已在網頁或 LINE 回傳的檔案（10/28 前的舊件），確認後標記完成",
-         "script": "store/apply_review.py", "args": ["--status", "merchant_signed"]},
+         "script": "store/apply_review.py", "args": ["--status", "merchant_signed"], "advanced": True},
         {"title": "收到店家回信，標記完成", "desc": "店家 Email 回傳蓋好章的同意書、核對無誤後，把該申請標記為完成",
-         "script": "store/apply_review.py", "prompts": [("申請編號（例如 20261006-01）", "--complete")]},
+         "script": "store/apply_review.py", "prompts": [("申請編號（例如 20261006-01）", "--complete")], "advanced": True},
         {"title": "瀏覽已核准申請", "desc": "純列出已核准、等待產生同意書的申請，不會有任何變更",
-         "script": "store/apply_review.py", "args": ["--status", "approved"]},
+         "script": "store/apply_review.py", "args": ["--status", "approved"], "advanced": True},
         {"title": "查詢申請資料", "desc": "用店名/統編/電話搜尋，顯示店家填的完整表單、處理進度、申請編號與查詢碼",
-         "script": "store/apply_review.py", "prompts": [("關鍵字（店名、統編、電話、負責人皆可）", "--find")]},
+         "script": "store/apply_review.py", "prompts": [("關鍵字（店名、統編、電話、負責人皆可）", "--find")], "advanced": True},
         {"title": "結案（放棄）指定申請", "desc": "把指定申請標記為 abandoned，不予受理",
-         "script": "store/apply_review.py", "prompts": [("申請編號（例如 20260909-03）", "--abandon")],
+         "script": "store/apply_review.py", "prompts": [("申請編號（例如 20260909-03）", "--abandon")], "advanced": True,
          "confirm": "會把該申請標記為已結案。"},
         {"title": "產生同意書 PDF", "desc": "把已核准申請套版產生同意書 PDF，上傳伺服器並回寫下載網址",
-         "script": "store/generate_contracts.py"},
+         "script": "store/generate_contracts.py", "advanced": True},
         {"title": "預覽同意書套版", "desc": "用範例資料套一次版並開啟 PDF，改範本後確認版面用",
          "script": "store/preview_contract.py", "advanced": True},
         {"title": "重新產生同意書套版範本", "desc": "template-consent.docx 改版後重跑，產出 templates/consent_template.docx",
          "script": "store/prepare_consent_template.py", "advanced": True,
          "confirm": "會覆蓋 store/templates/consent_template.docx（手動改過的內容會遺失）。"},
-    ]),
+    ], {"page": "apps"}),
     ("查詢與維護", [
         {"title": "查詢特約商店", "desc": "互動式查詢，可依類別篩選並輸出 CSV",
          "script": "store/query_store.py"},
