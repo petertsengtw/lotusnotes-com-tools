@@ -16,3 +16,4 @@ firebase/.firebase/
 store/TODO.md
 payslip/output/
 /output_x/
+webui/server.log

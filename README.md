@@ -722,6 +722,7 @@ venv32\Scripts\python.exe payslip\make_payslip_chart.py
 | 檔案 | 說明 |
 |---|---|
 | `menu.py` | 工具腳本選單：`python menu.py` 顯示所有常用工具與簡述，輸入編號即執行（自動用 `venv32` 直譯器；新增工具只要在檔案內的 `MENU` 加一筆） |
+| `webui/` | 工具網頁（`sdd8.md`）：雙擊桌面「自動化工具」捷徑開啟，在瀏覽器點選執行 `menu.py` 的所有工具（只聽 127.0.0.1，可在網頁上回答工具的提問）；換電腦時執行 `venv32\Scripts\python.exe webui\create_shortcut.py` 重建捷徑，啟動失敗看 `webui/server.log` |
 | `check_notes.py` | 列出 hmsign.nsf 所有 View（維護用） |
 | `inspect_news.py` | 列出 mddpdoc.nsf 的 View、Form 及第一筆欄位（維護用） |
 | `news_dxl.py` | 共用模組：依 DXL 順序解析新聞稿 Body，存圖片並產生 `layout.json`（`query_news.py` 用） |

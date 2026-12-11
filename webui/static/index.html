@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自動化工具</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>自動化工具</h1>
+      <span class="sub">職工福利行政小組・公共傳播室</span>
+    </div>
+    <input type="search" id="search" placeholder="搜尋工具（名稱或說明）" autocomplete="off">
+    <button type="button" id="shutdown-btn" class="ghost">關閉工具網頁</button>
+  </header>
+
+  <main id="menu" aria-live="polite">
+    <p class="loading">載入中…</p>
+  </main>
+
+  <!-- 執行前確認：說明、注意事項、需要的參數 -->
+  <dialog id="run-dialog">
+    <form method="dialog" id="run-form">
+      <h2 id="run-title"></h2>
+      <p id="run-desc" class="desc"></p>
+      <div id="run-confirm" class="warning" hidden></div>
+      <div id="run-fields"></div>
+      <div id="run-error" class="error" hidden></div>
+      <div class="actions">
+        <button type="button" id="run-cancel" class="ghost">取消</button>
+        <button type="submit" id="run-submit" class="primary">執行</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 執行中／執行結果 -->
+  <aside id="job-panel" hidden>
+    <div class="job-head">
+      <div>
+        <div id="job-state" class="job-state"></div>
+        <h2 id="job-title"></h2>
+        <code id="job-command"></code>
+      </div>
+      <div class="job-buttons">
+        <button type="button" id="job-stop" class="danger">中止</button>
+        <button type="button" id="job-close" class="ghost" hidden>關閉</button>
+      </div>
+    </div>
+    <pre id="job-output"></pre>
+    <form id="job-input-form" class="job-input">
+      <input type="text" id="job-input" placeholder="工具在問問題時，在這裡輸入後按 Enter（直接按 Enter = 空白回答）" autocomplete="off">
+      <button type="submit" class="primary">送出</button>
+    </form>
+  </aside>
+
+  <div id="toast" role="status" hidden></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

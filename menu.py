@@ -11,6 +11,12 @@
     prompts  執行前要問使用者的參數（選填），格式 [(提示文字, 對應的參數前綴), ...]，
              前綴為 None 代表直接當成位置參數；留空白則略過該參數
     confirm  有副作用/需特別注意的說明（選填），有的話執行前會先要求輸入 y 確認
+    advanced True 表示改版／維護時才用（選填），工具網頁預設收合到「進階」，終端機選單照常列出
+
+群組是 (名稱, 項目清單) 或 (名稱, 項目清單, {"personal": True})，personal 表示個人
+工具、不列入移交，工具網頁會另外標示並排在最後。
+
+工具網頁（webui/，sdd8.md）直接讀這份 MENU，兩邊共用。
 """
 import os
 import subprocess
@@ -24,15 +30,15 @@ MENU = [
         {"title": "同步特約商店 + 福利公告", "desc": "Lotus 資料更新後的日常同步（Firestore + 公佈欄，一次跑完）",
          "script": "sync_all.py"},
         {"title": "部署特約查詢頁", "desc": "匯出 stores.json 並部署 index/join/qa.html 到網站伺服器",
-         "script": "store/deploy_store.py",
+         "script": "store/deploy_store.py", "advanced": True,
          "confirm": "會把完整的 stores.json 公開上傳到伺服器，違反 LINE 驗證的存取控制；\n"
                     "    執行完必須立刻手動刪除遠端的 stores.json。"},
         {"title": "部署申請頁", "desc": "部署 apply.html、apply_status.html 到網站伺服器",
-         "script": "store/deploy_apply.py"},
+         "script": "store/deploy_apply.py", "advanced": True},
         {"title": "部署 LIFF 頁面", "desc": "部署 store/web/liff/ 底下所有頁面到網站伺服器",
-         "script": "store/deploy_liff.py"},
+         "script": "store/deploy_liff.py", "advanced": True},
         {"title": "部署福利公告", "desc": "匯出公告 JSON + 圖片並部署到網站伺服器",
-         "script": "bulletin/deploy_bulletin.py"},
+         "script": "bulletin/deploy_bulletin.py", "advanced": True},
     ]),
     ("特約商店線上申請", [
         {"title": "審核待審申請", "desc": "逐筆審核 pending 的申請（核准/婉拒，含統編查證）",
@@ -51,9 +57,9 @@ MENU = [
         {"title": "產生同意書 PDF", "desc": "把已核准申請套版產生同意書 PDF，上傳伺服器並回寫下載網址",
          "script": "store/generate_contracts.py"},
         {"title": "預覽同意書套版", "desc": "用範例資料套一次版並開啟 PDF，改範本後確認版面用",
-         "script": "store/preview_contract.py"},
+         "script": "store/preview_contract.py", "advanced": True},
         {"title": "重新產生同意書套版範本", "desc": "template-consent.docx 改版後重跑，產出 templates/consent_template.docx",
-         "script": "store/prepare_consent_template.py",
+         "script": "store/prepare_consent_template.py", "advanced": True,
          "confirm": "會覆蓋 store/templates/consent_template.docx（手動改過的內容會遺失）。"},
     ]),
     ("查詢與維護", [
@@ -96,23 +102,23 @@ MENU = [
         {"title": "英文 X 貼文：查看狀態", "desc": "列出雲端所有英文 X 貼文草稿與狀態（待審、已發佈、退件…）",
          "script": "x_draft.py", "args": ["--status"]},
         {"title": "英文 X 貼文：重新推播審核訊息", "desc": "LINE 上的審核訊息不見了時，重新推播某篇（輸入官網文章 ID）",
-         "script": "x_draft.py", "prompts": [("官網文章 ID", "--repush")]},
+         "script": "x_draft.py", "prompts": [("官網文章 ID", "--repush")], "advanced": True},
     ]),
     ("個人薪資條", [
         {"title": "匯出薪資條 CSV 與長條圖", "desc": "讀 Notes 電子薪資條，輸出 CSV 與每月／每年長條圖到 payslip/output/（只讀，需先關閉 Notes）",
          "script": "payslip/export_payslip.py"},
         {"title": "重畫薪資長條圖", "desc": "只用現有的 payslip.csv 重畫長條圖，不讀 Notes",
          "script": "payslip/make_payslip_chart.py"},
-    ]),
+    ], {"personal": True}),
     ("打卡（會實際操作 Lotus Notes）", [
         {"title": "簽到", "desc": "在 Lotus Notes 打卡系統執行簽到",
          "script": "auto_checkin.py", "args": ["in"], "confirm": "會實際送出簽到。"},
         {"title": "簽退", "desc": "在 Lotus Notes 打卡系統執行簽退",
          "script": "auto_checkin.py", "args": ["out"], "confirm": "會實際送出簽退。"},
-    ]),
+    ], {"personal": True}),
 ]
 
-ITEMS = [item for _, group in MENU for item in group]
+ITEMS = [item for _, group, *_ in MENU for item in group]
 
 
 def python_exe() -> str:
@@ -124,7 +130,7 @@ def show_menu():
     print("  工具腳本選單")
     print("=" * 60)
     n = 0
-    for group_name, group in MENU:
+    for group_name, group, *_ in MENU:
         print(f"\n【{group_name}】")
         for item in group:
             n += 1
