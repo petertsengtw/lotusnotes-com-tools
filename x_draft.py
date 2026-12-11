@@ -82,11 +82,18 @@ class UncertainTerm(BaseModel):
     reason: str = Field(description="為什麼不確定（繁體中文）")
 
 
+class Attribution(BaseModel):
+    speaker_in_post: str = Field(description="The person as named in post_text (English)")
+    source_name: str = Field(description="That person's Chinese name exactly as written in the release, name only, no title")
+    source_sentence: str = Field(description="The Chinese sentence from the release that this quote or statement comes from, copied exactly")
+
+
 class PostDraft(BaseModel):
     post_text: str = Field(description="English post body. No URLs, no hashtags, no @mentions.")
     hashtags: list[str] = Field(description="0-2 suggested hashtags without the # sign")
     image_alt_text: str = Field(description="English alt text for the attached photo, or empty string if there is no photo")
     uncertain_terms: list[UncertainTerm] = Field(description="Names or terms whose English rendering is not in the glossary or is uncertain")
+    attributions: list[Attribution] = Field(default_factory=list, description="Every quote or 'X said / emphasized / noted' statement in post_text, with its source; empty if none")
     sensitive_flags: list[str] = Field(description="Points the human reviewer should check, written in Traditional Chinese; empty if none")
 
 
@@ -97,8 +104,17 @@ Audience: international readers — overseas medical partners, foreign patients 
 Accuracy comes first. This is a hospital speaking in public, and medical errors or exaggeration would harm patients and the hospital's credibility.
 - Use only facts stated in the release. Do not add numbers, dates, outcomes, comparisons ("first in Taiwan", "most advanced") or medical claims that the release does not state. If the release says something is a first or a record, you may say so, attributed as the release does.
 - Keep medical statements as cautious as the original. Do not turn "may help" into "cures" or present a single case as a general result.
+- Research results from cells, animals or the lab must say so ("in lab tests", "in animal studies"); early or planned trials must not read as proven treatments.
 - Patient privacy: never add details that could identify a patient. Keep patients as anonymous as the release keeps them, or more so (e.g. "an 8-year-old girl" is fine if the release says it; do not add names, villages or schools).
-- Use the glossary below for every name it covers, exactly as written there, except the hospital's own name, which follows the voice rules under Style. For any person, department, organization or program not in the glossary, use a reasonable rendering and list it in uncertain_terms. For Taiwanese personal names not in the glossary, use the common Wade-Giles-style romanization with given-name hyphenation (e.g. 陳偉德 → Chen Wei-te) and list it.
+- Quotes and attributions: attribute every statement to the person the release attributes it to. Check who says each sentence in the release; a case manager who organized an event is not the doctor who made a remark at it. Never invent a quote: use quotation marks only for words the release puts in that person's mouth, translated faithfully. List every quote or "X said / noted / emphasized" statement in attributions.
+
+Tense: the release was written before or on its publication date, but the post goes out later, on the posting date given in each request. Anything that happened on or before the posting date is in the past tense ("presented", "shared", "accepted"), even if the release describes it as upcoming. Use the future only for things still ahead of the posting date.
+
+Names:
+- Use the glossary below for every name it covers, exactly as written there, except the hospital's own name, which follows the voice rules under Style. For any person, department, organization or program not in the glossary, use a reasonable rendering and list it in uncertain_terms.
+- If the release gives a person's own English name, use it exactly. Otherwise write Taiwanese names surname first, then the given name hyphenated, in Wade-Giles-style romanization with no apostrophes or accents (e.g. 陳偉德 → Chen Wei-te, 李啟誠 → Li Chi-cheng, never Li Ch'i-ch'eng), and list them in uncertain_terms.
+- The first time a person appears, give their title and full name ("Dr. Lin Chih-pin, director of chest medicine"); never just "Dr. Lin" or a bare title like "Our breast medicine center director". Use the release's actual title: do not shorten "胸腔內科主任" to "Staff director".
+- Explain awards and programs in plain English (what it is and who gives it) rather than translating Chinese names word for word.
 
 Style:
 - News tone, plain and warm, in the hospital's own voice. No hype words, no exclamation-mark chains, no emoji.
@@ -106,6 +122,10 @@ Style:
 - Never begin the post with the hospital's name. Avoid "Hualien Tzu Chi Hospital" altogether unless a sentence would be unclear without it, and then use it at most once, later in the post.
 - Open with the news itself: the result, a striking fact, the people who benefit, or a question. Do not begin every post with "Our team"; vary how posts start.
 - Lead with what happened and why it matters to people; skip ceremony details and long title lists unless they are the news.
+- Make clear who took part and what the event was (e.g. "patients with COPD" at "our COPD support group"); a reader who sees only the post must understand it.
+- Write natural English, not word-for-word translation: avoid phrases like "remote health equity", "fear of medical visits" or "benefit info". Do not give abstract things human actions ("breathing exercises found a joyful rhythm"); say what the people did.
+- Dates in AP style: Jan. 5, Feb. 5, Aug. 5, Sept. 5, Oct. 5, Nov. 5, Dec. 5; March, April, May, June and July spelled out. No ordinals ("Dec. 3", not "Dec. 3rd"). Units as symbols after a number: 20 mL, 5 kg, 3 cm.
+- Avoid stacking ordinals or numbers in a way that can be misread ("won the 11th award for the third time"); split them.
 - Usually 2–3 sentences. Shorter is better than crowded.
 - Never include a URL, web address, domain name (anything like example.com), @mention, or phrases that depend on a link such as "read more", "link below" or "see our website". Hashtags go only in the hashtags field, never in post_text.
 
@@ -114,7 +134,13 @@ Length: X counts length by weight — English letters, digits, spaces and ordina
 Other fields:
 - hashtags: up to 2 short, widely used tags (no #), or none.
 - image_alt_text: describe the attached photo factually for a screen-reader user, using the caption in the release when it identifies people or the event; one or two sentences. Empty string if no photo is attached.
-- sensitive_flags: in Traditional Chinese, list anything the reviewer should look at closely — minors or identifiable patients, descriptions of treatment effects, drugs or devices, statistics you condensed, political or religious content, or anything you were unsure how to translate. Empty list if nothing stands out.
+- attributions: one entry per quote or attributed statement in post_text, with the Chinese name and the exact Chinese sentence from the release. Empty list if the post quotes no one.
+- sensitive_flags: in Traditional Chinese, list anything the reviewer should look at closely — minors or identifiable patients, descriptions of treatment effects, drugs or devices, lab or early-stage research, statistics you condensed, political or religious content, or anything you were unsure how to translate. Empty list if nothing stands out.
+
+Posts the reviewers liked (style only; never copy their facts):
+- A silent morning radio, an uncollected newspaper, an older adult living alone collapsed by the sofa. In our "I Am a Patient" medical theater, fifth-year medical students play neighbors who must spot the warning signs and recognize acute hypoglycemia in time.
+- Our neurosurgeons used AI-guided robotic navigation to treat a 77-year-old woman with a brain hemorrhage, removing a 20 mL clot while sparing healthy tissue. She is recovering well and can now stand and walk with support.
+- Earthquakes, a train disaster, a pandemic: Head Nurse Hsiao Chi-yu has met them all in our emergency department and turned the lessons into stronger systems. She is now one of Taiwan's 64th Ten Outstanding Young Persons.
 
 Glossary (Chinese → required English):
 {glossary}"""
@@ -291,6 +317,13 @@ def to_openai_content(user_content):
     return parts
 
 
+def draft_schema():
+    """給本機模型的 schema：每個欄位都必填（attributions 在程式裡有預設值，但模型一定要回）"""
+    schema = PostDraft.model_json_schema()
+    schema["required"] = list(schema["properties"])
+    return schema
+
+
 def call_local(system, user_content, http=requests):
     """本機 Hermes 的 llama-server（OpenAI 相容 API），用 JSON schema 限制輸出格式；回傳格式同 call_claude"""
     body = {
@@ -298,7 +331,7 @@ def call_local(system, user_content, http=requests):
         "messages": [{"role": "system", "content": system},
                      {"role": "user", "content": to_openai_content(user_content)}],
         "response_format": {"type": "json_schema",
-                            "json_schema": {"name": "PostDraft", "strict": True, "schema": PostDraft.model_json_schema()}},
+                            "json_schema": {"name": "PostDraft", "strict": True, "schema": draft_schema()}},
         "max_tokens": 16000,
         "chat_template_kwargs": {"enable_thinking": LOCAL_THINKING},
     }
@@ -338,6 +371,106 @@ def starts_with_hospital(text):
     return bool(HOSPITAL_OPENING.match(text or ""))
 
 
+AP_MONTH = {1: "Jan.", 2: "Feb.", 3: "March", 4: "April", 5: "May", 6: "June", 7: "July", 8: "Aug.",
+            9: "Sept.", 10: "Oct.", 11: "Nov.", 12: "Dec."}
+_MONTH_NAMES = [("January", 1), ("February", 2), ("March", 3), ("April", 4), ("May", 5), ("June", 6), ("July", 7),
+                ("August", 8), ("September", 9), ("October", 10), ("November", 11), ("December", 12),
+                ("Jan", 1), ("Feb", 2), ("Mar", 3), ("Apr", 4), ("Jun", 6), ("Jul", 7), ("Aug", 8), ("Sept", 9),
+                ("Sep", 9), ("Oct", 10), ("Nov", 11), ("Dec", 12)]
+_MONTH_NUM = dict(_MONTH_NAMES)
+DATE_RE = re.compile(r"\b(" + "|".join(name for name, _ in _MONTH_NAMES) + r")\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b")
+_ABBREV = re.compile(r"\b(Dr|Mr|Mrs|Ms|Prof|St|No|vs|Jan|Feb|Aug|Sept|Oct|Nov|Dec)\.")
+PRESENT_OR_FUTURE = re.compile(
+    r"\bwill\b|\b(?:is|are) (?:set|scheduled|going) to\b|\b(?:presents|shares|hosts|holds|announces|receives|accepts|"
+    r"explains|introduces|demonstrates|launches|unveils|showcases|opens|wins|signs)\b", re.I)
+APOSTROPHE_NAME = re.compile(r"\b[A-Za-z]+['’]([a-z]+)\b")
+_CONTRACTIONS = {"s", "t", "ve", "re", "ll", "d", "m"}
+BARE_DOCTOR = re.compile(r"\bDr\. ([A-Z][a-z]+)\b(?![-\s]+[A-Z])")
+
+
+def normalize_dates(text):
+    """日期統一成 AP 格式：Dec 3／December 3rd → Dec. 3（不靠模型，程式直接改）"""
+    def ap(m):
+        day = int(m.group(2))
+        return f"{AP_MONTH[_MONTH_NUM[m.group(1)]]} {day}" if 1 <= day <= 31 else m.group(0)
+    return DATE_RE.sub(ap, text or "")
+
+
+def sentences(text):
+    protected = _ABBREV.sub(lambda m: m.group(1) + "\0", text)
+    return [s.replace("\0", ".") for s in re.split(r"(?<=[.!?])\s+", protected) if s.strip()]
+
+
+def stale_tense(text, today):
+    """日期已經過了，句子卻還用現在式或未來式（例：12/11 發文寫 "presents the plan Dec. 3"）"""
+    bad = []
+    for sentence in sentences(text):
+        for m in DATE_RE.finditer(sentence):
+            month, day = _MONTH_NUM[m.group(1)], int(m.group(2))
+            try:
+                when = datetime(today.year, month, day)
+            except ValueError:
+                continue
+            if when > today + timedelta(days=31):          # 一月寫「Dec. 3」是去年的事
+                when = when.replace(year=today.year - 1)
+            if today - timedelta(days=180) <= when < today.replace(hour=0, minute=0, second=0, microsecond=0) \
+                    and PRESENT_OR_FUTURE.search(sentence):
+                bad.append(sentence)
+                break
+    return bad
+
+
+def name_problems(text):
+    """人名寫法：威妥瑪撇號（Li Ch'i-ch'eng）、只寫「Dr. 姓」沒有全名"""
+    apostrophes = sorted({m.group(0) for m in APOSTROPHE_NAME.finditer(text) if m.group(1) not in _CONTRACTIONS})
+    bare = sorted({m.group(0) for m in BARE_DOCTOR.finditer(text)
+                   if len(re.findall(rf"\b{m.group(1)}\b", text)) == 1})
+    return apostrophes, bare
+
+
+def quality_problems(text, today):
+    """（中文問題描述, 給模型的英文修正說明）；重試一次後仍有，就提醒審核者"""
+    out = []
+    for sentence in stale_tense(text, today):
+        out.append((f"日期已過卻用現在式／未來式：{sentence}",
+                    f"the sentence \"{sentence}\" describes a date before the posting date but is not in the past tense"))
+    apostrophes, bare = name_problems(text)
+    if apostrophes:
+        out.append((f"人名含撇號 {'、'.join(apostrophes)}",
+                    f"the names {', '.join(apostrophes)} use apostrophes; write Taiwanese names without apostrophes "
+                    "(e.g. Li Chi-cheng)"))
+    if bare:
+        out.append((f"只寫 {'、'.join(bare)}，沒有全名",
+                    f"{', '.join(bare)} appears without a full name; give the title and full name on first mention"))
+    return out
+
+
+def _squash(text):
+    return re.sub(r"[\s，。、；：「」『』（）,.;:()\"'“”‘’!?！？]", "", text or "")
+
+
+def attribution_flags(attributions, body):
+    """引言核對：把「貼文說是誰說的」和原文句子並列給審核者，並檢查句子在原文找不找得到、說話者是否在同一段"""
+    from difflib import SequenceMatcher
+    lines = [line for line in body.split("\n") if line.strip()]
+    flags = []
+    for a in attributions:
+        sentence, name = a.source_sentence.strip(), a.source_name.strip()
+        flag = f"引言核對：{a.speaker_in_post} ← 原文{name or '（沒寫）'}：「{sentence[:60]}{'…' if len(sentence) > 60 else ''}」"
+        target = _squash(sentence)
+        best = max(lines, default="", key=lambda line: SequenceMatcher(None, _squash(line), target)
+                   .find_longest_match(0, len(_squash(line)), 0, len(target)).size)
+        squashed = _squash(best)
+        found = target and SequenceMatcher(None, squashed, target).find_longest_match(
+            0, len(squashed), 0, len(target)).size >= max(6, len(target) * 0.6)
+        if not found:
+            flag += "（原文找不到這句，可能是改寫時自己加的）"
+        elif not name or name not in best:
+            flag += f"（這句所在的段落沒有出現{name or '說話者'}，請確認是誰說的）"
+        flags.append(flag)
+    return flags
+
+
 def recent_openings(drafts, exclude_id=None, limit=5):
     """最近幾篇草稿的開頭，提供給 Claude 避免連續用類似的寫法"""
     rows = [d for key, d in drafts.items() if d.get("post_text") and str(key) != str(exclude_id)]
@@ -345,8 +478,8 @@ def recent_openings(drafts, exclude_id=None, limit=5):
     return [" ".join(d["post_text"].split()[:8]) for d in rows[:limit]]
 
 
-def generate(client, system, cand, rewrite=None, recent=()):
-    """產生一篇草稿；正文超過預算、含網址或以院名開頭時帶著原因重試一次
+def generate(client, system, cand, rewrite=None, recent=(), today=None):
+    """產生一篇草稿；正文超過預算、含網址、含中文、以院名開頭、時態或人名寫法有問題時帶著原因重試一次
     rewrite：LINE 上「重寫 N：指示」→ {"previous": 目前版本全文, "instruction": 指示}
     recent：最近幾篇的開頭，要求這篇換一種寫法"""
     e, attrs = cand["entry"], cand["attrs"]
@@ -360,7 +493,9 @@ def generate(client, system, cand, rewrite=None, recent=()):
     hashtags_for_budget = []                 # 預算以「不附 hashtag」計算；之後若決定附 hashtag，會在組全文時扣掉
     budget = x_text.body_budget(hashtags_for_budget)
 
-    base_text = (f"Title: {title}\nPublished: {cand['publish_up']}\n\n{body}\n\n"
+    today = today or datetime.now()
+    base_text = (f"Title: {title}\nPublished on the website: {cand['publish_up']}\n"
+                 f"Posting date on X: {today:%Y-%m-%d} (events before this date are in the past tense)\n\n{body}\n\n"
                  f"Budget for post_text: {budget} weighted characters. "
                  + ("The first photo of the article is attached; write image_alt_text for it."
                     if image else "No photo is attached; leave image_alt_text empty.")
@@ -388,11 +523,14 @@ def generate(client, system, cand, rewrite=None, recent=()):
             return {"status": "generation_failed",
                     "reason": f"{model_label()} 沒有產生草稿（stop_reason={usage['stop_reason']}）",
                     "usage": usages, "title": title, "has_image": bool(image)}
+        draft.post_text = normalize_dates(draft.post_text)
+        draft.image_alt_text = normalize_dates(draft.image_alt_text)
         n = x_text.weighted_length(draft.post_text)
         urls = [u for _, _, u in x_text.find_urls(draft.post_text)]
         chinese = CJK.findall(draft.post_text)
+        quality = quality_problems(draft.post_text, today)
         problems = (([f"正文 {n} 超過預算 {budget}"] if n > budget else []) + [f"含網址 {u}" for u in urls]
-                    + ([f"正文含中文 {'、'.join(chinese)}"] if chinese else []))
+                    + ([f"正文含中文 {'、'.join(chinese)}"] if chinese else []) + [zh for zh, _ in quality])
         opens_with_name = starts_with_hospital(draft.post_text)
         if not problems and not opens_with_name:
             break
@@ -404,13 +542,16 @@ def generate(client, system, cand, rewrite=None, recent=()):
                                 + [f"it contains a link-like text '{u}'" for u in urls]
                                 + ([f"it contains Chinese characters ({', '.join(chinese)}); use English or "
                                     "romanization only"] if chinese else [])
+                                + [en for _, en in quality]
                                 + (["it begins with the hospital's name; open with the news itself and say "
                                     "'our team' if the hospital must be mentioned"] if opens_with_name else [])))
                    + ". Write a new draft that fixes this.")
             content = content[:-1] + [{"type": "text", "text": base_text + fix}]
 
-    # 開頭是寫作風格問題，不擋發佈，只提醒審核者
-    flags = list(draft.sensitive_flags) + (["開頭仍是院名，建議用【修改】調整"] if opens_with_name else [])
+    # 開頭、時態、人名是寫作問題，不擋發佈，提醒審核者在 LINE 上修改
+    flags = (list(draft.sensitive_flags) + attribution_flags(getattr(draft, "attributions", []) or [], body)
+             + (["開頭仍是院名，建議用【修改】調整"] if opens_with_name else [])
+             + [f"請修改：{zh}" for zh, _ in quality])
     hashtags = [h.lstrip("#").strip() for h in draft.hashtags if h.strip()][:2]
     full = x_text.compose_post(draft.post_text, hashtags if USE_HASHTAGS else [])
     final_problems = x_text.check_post(full)
@@ -426,6 +567,7 @@ def generate(client, system, cand, rewrite=None, recent=()):
         "hashtags_suggested": hashtags,
         "image_alt_text": draft.image_alt_text if image else "",
         "uncertain_terms": [t.model_dump() for t in draft.uncertain_terms],
+        "attributions": [a.model_dump() for a in getattr(draft, "attributions", []) or []],
         "sensitive_flags": flags,
         "usage": usages,
     }

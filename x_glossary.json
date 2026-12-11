@@ -8,6 +8,9 @@
     {"zh": ["慈濟大學"], "en": "Tzu Chi University", "confirmed": false},
     {"zh": ["林欣榮"], "en": "Dr. Shinn-Zong Lin", "note": "職稱：院長 Superintendent", "confirmed": false},
     {"zh": ["花蓮"], "en": "Hualien", "confirmed": false},
+    {"zh": ["副院長"], "en": "Vice Superintendent", "note": "職稱，不可寫成 Vice President", "confirmed": false},
+    {"zh": ["院長"], "en": "Superintendent", "note": "職稱", "confirmed": false},
+    {"zh": ["門諾醫院", "台灣基督教門諾會醫院"], "en": "Mennonite Christian Hospital", "confirmed": false},
     {"zh": ["衛生福利部", "衛福部"], "en": "Ministry of Health and Welfare", "confirmed": false}
   ]
 }

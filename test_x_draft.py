@@ -1,6 +1,7 @@
 """x_draft.py 改寫規則的單元測試：用假的模型回應，不連網、不花 token"""
 import json
 import unittest
+from datetime import datetime
 from types import SimpleNamespace
 from unittest import mock
 
@@ -12,15 +13,20 @@ USAGE = {"usd": 0, "input": 1, "output": 1, "cache_write": 0, "cache_read": 0, "
 CAND = {"joomla_id": 4792, "publish_up": "2026-11-11", "entry": {"folder": "x"}, "attrs": {"title": "標題"}}
 
 
-def reply(text):
-    draft = SimpleNamespace(post_text=text, hashtags=[], image_alt_text="", uncertain_terms=[], sensitive_flags=[])
+TODAY = datetime(2026, 12, 11, 10, 0)
+
+
+def reply(text, attributions=()):
+    draft = SimpleNamespace(post_text=text, hashtags=[], image_alt_text="", uncertain_terms=[],
+                            attributions=list(attributions), sensitive_flags=[])
     return draft, dict(USAGE)
 
 
-def run_generate(*texts, **kwargs):
-    claude = mock.Mock(side_effect=[reply(t) for t in texts])
+def run_generate(*texts, body="", **kwargs):
+    claude = mock.Mock(side_effect=[t if isinstance(t, tuple) else reply(t) for t in texts])
+    kwargs.setdefault("today", TODAY)
     with mock.patch.object(x_draft, "call_model", claude), mock.patch.object(x_draft, "load_json", return_value=[]), \
-            mock.patch.object(x_draft, "log"):
+            mock.patch.object(x_draft, "layout_to_text", return_value=body), mock.patch.object(x_draft, "log"):
         return x_draft.generate(None, "system", CAND, **kwargs), claude
 
 
@@ -77,12 +83,84 @@ class Generate(unittest.TestCase):
         _, model = run_generate("Our team hosted a forum.")
         self.assertIn("Traditional Chinese", prompt_of(model))
 
+    def test_prompt_gives_posting_date(self):
+        _, model = run_generate("Our team hosted a forum.")
+        self.assertIn("Posting date on X: 2026-12-11", prompt_of(model))
+
+    def test_dates_are_normalized_without_retry(self):
+        result, model = run_generate("Our team will hold a forum on December 20th.")
+        self.assertEqual(model.call_count, 1)
+        self.assertEqual(result["post_text"], "Our team will hold a forum on Dec. 20.")
+
+    def test_stale_tense_is_retried(self):
+        result, model = run_generate("Dr. Lin Chih-pin presents the plan Dec 3.",
+                                     "Dr. Lin Chih-pin presented the plan Dec. 3.")
+        self.assertEqual(model.call_count, 2)
+        self.assertIn("not in the past tense", prompt_of(model, 1))
+        self.assertEqual(result["status"], "draft_ok")
+        self.assertEqual(result["sensitive_flags"], [])
+
+    def test_stale_tense_left_after_retry_is_flagged(self):
+        result, _ = run_generate("Dr. Lin Chih-pin presents the plan Dec. 3.", "Dr. Lin Chih-pin presents it Dec. 3.")
+        self.assertEqual(result["status"], "needs_edit")
+        self.assertTrue(any(f.startswith("請修改：日期已過") for f in result["sensitive_flags"]))
+
+    def test_attribution_flags_reach_reviewer(self):
+        attribution = x_draft.Attribution(speaker_in_post="Hou Hui-chuan", source_name="侯惠娟",
+                                          source_sentence="醫療照護也不只停留在門診看病、拿藥、回家")
+        result, _ = run_generate(reply('Case manager Hou Hui-chuan said care goes beyond the clinic.', [attribution]),
+                                 body=BODY_4808)
+        self.assertIn("請確認是誰說的", result["sensitive_flags"][0])
+        self.assertEqual(result["attributions"][0]["source_name"], "侯惠娟")
+
     def test_no_draft_reports_model(self):
         model = mock.Mock(return_value=(None, dict(USAGE, stop_reason="length")))
         with mock.patch.object(x_draft, "call_model", model), mock.patch.object(x_draft, "load_json", return_value=[]):
             result = x_draft.generate(None, "system", CAND)
         self.assertEqual(result["status"], "generation_failed")
         self.assertIn("length", result["reason"])
+
+
+BODY_4808 = ("個案管理師侯惠娟精心策畫病友會，邀請病友與家屬一同參加。\n\n"
+             "胸腔內科主任林智斌指出，肺阻塞需要長期照護，醫療照護也不只停留在門診看病、拿藥、回家，還要陪伴家庭。")
+
+
+def att(name, sentence):
+    return x_draft.Attribution(speaker_in_post="X", source_name=name, source_sentence=sentence)
+
+
+class QualityChecks(unittest.TestCase):
+    def test_normalize_dates(self):
+        for raw, ap in (("Dec 3", "Dec. 3"), ("December 3rd", "Dec. 3"), ("Dec. 3", "Dec. 3"), ("Sep 22", "Sept. 22"),
+                        ("November 25", "Nov. 25"), ("June 5", "June 5"), ("March 1st", "March 1")):
+            self.assertEqual(x_draft.normalize_dates(f"On {raw}, we met."), f"On {ap}, we met.")
+        self.assertEqual(x_draft.normalize_dates("in December 2026"), "in December 2026")
+
+    def test_stale_tense(self):
+        self.assertTrue(x_draft.stale_tense("Dr. Lin presents the plan Dec. 3.", TODAY))
+        self.assertTrue(x_draft.stale_tense("She will share it at the Expo on Dec. 4. Thanks.", TODAY))
+        self.assertFalse(x_draft.stale_tense("Dr. Lin presented the plan Dec. 3.", TODAY))
+        self.assertFalse(x_draft.stale_tense("We will hold a forum on Dec. 20.", TODAY))
+        self.assertFalse(x_draft.stale_tense("Recruitment will begin in 2027. We met on Dec. 3.", TODAY))
+        self.assertTrue(x_draft.stale_tense("Dr. Lin presents the plan Dec. 3.", datetime(2027, 1, 5)))
+
+    def test_name_problems(self):
+        apostrophes, bare = x_draft.name_problems("Vice Superintendent Li Ch'i-ch'eng accepted Alzheimer's award. "
+                                                  "Dr. Lin presents it. We've won.")
+        self.assertEqual(apostrophes, ["Ch'i", "ch'eng"])
+        self.assertEqual(bare, ["Dr. Lin"])
+        for ok in ("Dr. Lin Chih-pin spoke. Dr. Lin added more.", "Dr. Shinn-Zong Lin spoke.", "Dr. Ching-Ann Liu spoke."):
+            self.assertEqual(x_draft.name_problems(ok), ([], []), ok)
+
+    def test_attribution_flags(self):
+        right, wrong, made_up = x_draft.attribution_flags([
+            att("林智斌", "醫療照護也不只停留在門診看病、拿藥、回家"),
+            att("侯惠娟", "醫療照護也不只停留在門診看病、拿藥、回家"),
+            att("侯惠娟", "我們也要讓家屬更有力量")], BODY_4808)
+        self.assertTrue(right.startswith("引言核對：X ← 原文林智斌：「醫療照護"))
+        self.assertNotIn("（", right)
+        self.assertIn("沒有出現侯惠娟", wrong)
+        self.assertIn("原文找不到這句", made_up)
 
 
 def local_response(content, finish="stop", status=200):
@@ -113,6 +191,7 @@ class CallLocal(unittest.TestCase):
         self.assertEqual(usage["usd"], 0.0)
         body = http.post.call_args.kwargs["json"]
         self.assertEqual(body["response_format"]["json_schema"]["name"], "PostDraft")
+        self.assertIn("attributions", body["response_format"]["json_schema"]["schema"]["required"])
         self.assertEqual(body["messages"][1]["content"][0]["image_url"]["url"], "data:image/jpeg;base64,QUJD")
         self.assertEqual(http.post.call_args.kwargs["headers"]["Authorization"], "Bearer k")
 

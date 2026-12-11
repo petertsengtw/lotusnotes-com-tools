@@ -408,7 +408,9 @@ schtasks /Create /TN "英文X貼文選文改寫" /SC MINUTE /MO 10 /TR "D:\tzuch
 - 結果存在 `output_x/`（不進 git）：`drafts.json`（每篇草稿與 token 用量）、`review_時間.md`（給人看的審閱檔：英文全文、加權字數、需注意事項、不確定譯名、alt text、費用）、`x_daily.log`
 - 貼文**不附網址**；`x_text.py` 依 X 規則算加權字數（英數 1、中文 2、emoji 2、網址 23），正文預算 270（上限 280 − 餘裕 10），超過、含網址或含中文字會帶著原因重寫一次
 - 語氣用醫院自己的口吻（`our team`、`our physicians`），不以院名開頭；仍以院名開頭時會自動重寫一次，還是一樣就標示給審核者
-- 人名、單位譯名照 `x_glossary.json`；表上沒有的，模型會列在「不確定譯名」。譯名表初版是程式先填的，`confirmed: false` 的待公共傳播室確認
+- 人名、單位譯名照 `x_glossary.json`；表上沒有的，模型會列在「不確定譯名」。譯名表初版是程式先填的，`confirmed: false` 的待公共傳播室確認。表上沒有的台灣人名統一寫「姓 名-名」、不用撇號（Li Chi-cheng），第一次出現要有職稱與全名
+- 時態以「X 發文日」（產生草稿當天）為準，已過的事用過去式；日期由程式統一成 AP 格式（Dec. 3）。日期已過卻用現在式／未來式、人名含撇號、只寫「Dr. 姓」會重寫一次，仍有就在 LINE 卡片顯示「請修改：…」
+- **引言核對**：貼文裡每句引言或「某人表示」，LINE 卡片會列出原文的說話者與中文句子；原文找不到這句、或那段沒有出現這個人，會特別註明（審核時請對照，避免把 A 說的話寫成 B 說的）
 - **改寫模型**（`.env` 的 `X_DRAFT_LLM`）：
   - `local`（目前設定）：這台電腦 Hermes 內建的 llama-server 跑 Qwen3.6-35B-A3B（`127.0.0.1:18434`，OpenAI 相容 API，金鑰讀 Hermes 的金鑰檔），不需費用，也會看照片寫 alt text。**Hermes 要開著**，否則改寫失敗，可在 LINE 回 `選 N` 重試。預設開啟思考模式，每篇約 1～2.5 分鐘；`X_LOCAL_LLM_THINKING=0` 可縮短到 10 秒內，但實測 alt text 會寫錯人，不建議。
   - `claude`：Claude API（`claude-opus-5-5`），需要 `ANTHROPIC_API_KEY`，每篇約 US$0.04～0.07（2026-11-06 實測 4 篇共 US$0.215）。
@@ -722,7 +724,7 @@ venv32\Scripts\python.exe payslip\make_payslip_chart.py
 | 檔案 | 說明 |
 |---|---|
 | `menu.py` | 工具腳本選單：`python menu.py` 顯示所有常用工具與簡述，輸入編號即執行（自動用 `venv32` 直譯器；新增工具只要在檔案內的 `MENU` 加一筆） |
-| `webui/` | 工具網頁（`sdd8.md`）：雙擊桌面「自動化工具」捷徑開啟，在瀏覽器點選執行 `menu.py` 的所有工具（只聽 127.0.0.1，可在網頁上回答工具的提問）；換電腦時執行 `venv32\Scripts\python.exe webui\create_shortcut.py` 重建捷徑，啟動失敗看 `webui/server.log` |
+| `webui/` | 工具網頁（`sdd8.md`）：雙擊桌面「自動化工具」捷徑開啟。首頁列出今天要處理的事（特約申請、新聞稿待確認、到期店家、驗證碼效期），另有特約商店申請後台、操作說明；「所有工具」可點選執行 `menu.py` 的所有工具（只聽 127.0.0.1，可在網頁上回答工具的提問）；換電腦時執行 `venv32\Scripts\python.exe webui\create_shortcut.py` 重建捷徑，啟動失敗看 `webui/server.log` |
 | `check_notes.py` | 列出 hmsign.nsf 所有 View（維護用） |
 | `inspect_news.py` | 列出 mddpdoc.nsf 的 View、Form 及第一筆欄位（維護用） |
 | `news_dxl.py` | 共用模組：依 DXL 順序解析新聞稿 Body，存圖片並產生 `layout.json`（`query_news.py` 用） |
